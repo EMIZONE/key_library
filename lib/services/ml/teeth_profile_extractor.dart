@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../../domain/models/processed_key_image.dart';
+import '../diagnostics.dart';
 import 'key_geometry.dart';
 
 /// Builds a deterministic descriptor from the top and bottom silhouette edges
@@ -71,7 +72,7 @@ class TeethProfileExtractor {
     // spine edge. A wide leading head/shoulder is excluded so the profile
     // covers the tooth-bearing blade region instead of the bow shape.
     final trimStart = _shoulderStart(topPixels, bottomPixels, image.spineSide);
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       debugPrint(
         '[KeyGeometry] shoulder=$trimStart/${topPixels.length} '
         'spine=${image.spineSide.name} tip=${topPixels.length - 1}',
@@ -104,7 +105,7 @@ class TeethProfileExtractor {
       topDepth = bottomDepth;
       bottomDepth = swapped;
     }
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       double maxOf(Float64List values) {
         var result = 0.0;
         for (final value in values) {

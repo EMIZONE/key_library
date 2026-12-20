@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
@@ -10,6 +9,7 @@ import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/reference_library_item.dart';
 import '../../domain/ports/camera_capture.dart';
+import '../../services/diagnostics.dart';
 import '../../services/matching/enrollment_policy.dart';
 import '../capture/camera_feedback.dart';
 import '../../l10n/app_strings.dart';
@@ -188,7 +188,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
   }
 
   void _log(String message) {
-    if (kDebugMode) debugPrint('[KeyEnroll] $message');
+    if (kKeyDiagnostics) debugPrint('[KeyEnroll] $message');
   }
 
   Future<CaptureDisposition> _handleCaptured(CapturedKeyResult capture) async {

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
 import '../../domain/use_cases/identify_key.dart';
+import '../../services/diagnostics.dart';
 
 class IdentifyController extends ChangeNotifier {
   IdentifyController({required IdentifyKey identifyKey})
@@ -39,7 +40,7 @@ class IdentifyController extends ChangeNotifier {
       if (_disposed || requestId != _requestId) return null;
       _result = result;
       _busy = false;
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         final top = result.candidates.isEmpty
             ? null
             : result.candidates[0].score;

@@ -1,11 +1,12 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:image/image.dart' as img;
 
 import '../../../domain/models/capture_region.dart';
 import '../../../domain/models/capture_quality.dart';
+import '../../diagnostics.dart';
 import '../pipeline_config.dart';
 import 'dimple_band.dart';
 import 'dimple_channel_descriptor.dart';
@@ -90,14 +91,15 @@ class DimpleEngine {
     final luma = _lumaOf(crop);
     final mask = _segmentBlade(luma, guideSize);
     if (mask == null) {
-      if (kDebugMode) debugPrint('[KeyDimple] segmentation failed: no blade');
+      if (kKeyDiagnostics)
+        debugPrint('[KeyDimple] segmentation failed: no blade');
       return DimplePreprocessResult.failure(const <CaptureIssue>[
         CaptureIssue.keyNotFound,
       ]);
     }
     final frame = _rectify(crop, mask);
     if (frame == null) {
-      if (kDebugMode) debugPrint('[KeyDimple] rectification failed');
+      if (kKeyDiagnostics) debugPrint('[KeyDimple] rectification failed');
       return DimplePreprocessResult.failure(const <CaptureIssue>[
         CaptureIssue.keyNotFound,
       ]);
@@ -125,7 +127,7 @@ class DimpleEngine {
       band: detection.band,
     );
     if (channel == null) {
-      if (kDebugMode) debugPrint('[KeyDimple] channel analysis failed');
+      if (kKeyDiagnostics) debugPrint('[KeyDimple] channel analysis failed');
       return DimplePreprocessResult.failure(const <CaptureIssue>[
         CaptureIssue.noDimples,
       ]);
@@ -152,7 +154,7 @@ class DimpleEngine {
       detection,
       channel,
     );
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       // In the worker isolate DebugLog.current is null, but debugPrint is
       // forwarded to the main isolate where the persistent log is installed.
       debugPrint(
@@ -480,7 +482,8 @@ class DimpleEngine {
       shaftMids.add(mids[i]);
     }
     if (shaftWidths.length < 4) {
-      if (kDebugMode) debugPrint('[KeyDimple] rectify: shaft widths empty');
+      if (kKeyDiagnostics)
+        debugPrint('[KeyDimple] rectify: shaft widths empty');
       return null;
     }
     shaftWidths.sort();
@@ -488,7 +491,7 @@ class DimpleEngine {
     final shaftWidth = shaftWidths[shaftWidths.length ~/ 2];
     final shaftCenter = shaftMids[shaftMids.length ~/ 2];
     if (!shaftWidth.isFinite || shaftWidth < 12) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint('[KeyDimple] rectify: invalid shaftWidth=$shaftWidth');
       }
       return null;
@@ -563,7 +566,7 @@ class DimpleEngine {
       }
     }
     if (maskCount < fgCount * 0.2) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint(
           '[KeyDimple] rectify: low mask coverage $maskCount/$fgCount '
           'shaft=$shaftWidth length=$length',

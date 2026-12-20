@@ -132,7 +132,7 @@ Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico est
 ## Estado y pendientes
 
 - Publicado hasta **v0.28.2+34** (el tag `v0.28.2` apunta al commit de release; después solo hay commits de documentación/guía en `main`). `flutter analyze` limpio; 188 pruebas en verde.
-- **Reconocimiento de puntos:** mejoró con v4 pero falta calibrar con fotos reales. No hay fotos originales en `samples/puntos/`; solo una llave de puntos real (“puntos 13”) inscrita. Plan acordado para el siguiente salto (v5): anclar la franja en la **línea profunda** del canal, subir resolución lateral (rejilla 24×48, franja 96×256, dimensiones 1152), marcar el ancla en el diagnóstico, registrar puntajes de líneas en `[KeyDimple]` y recalibrar con `tool/dimple_eval.dart`.
+- **Reconocimiento de puntos (datos reales del 20-dic, 4 llaves v4: puntos 13, 11, 15, 25):** top-1 correcto en 4/4 escaneos, pero 2 con puntaje bajo: “puntos 11” 0.967 (Mejor coincidencia), “puntos 25” 0.696 (Mejor coincidencia, segunda “puntos 11” a 0.581), “puntos 13” 0.517 (Sugerencias ordenadas, bajo el umbral 0.55), “puntos 15” 0.491 (Coincidencias posibles, ambiguo). Causas principales: (1) la banda de `[KeyDimple]` casi siempre cae al respaldo central `bandFromLines=false` (0.43–0.75) o salta a un extremo (0.64–1.00, 0.73–1.00) -> franja inestable entre tomas; (2) referencias forzadas con “Keep shot” de similitud ~0.16–0.20 en puntos 15 y 25 (health `lowPairs` 6/10 y 4/10) que hunden el promedio; (3) solapamiento entre llaves: pares de referencias de llaves distintas llegan a coseno crudo 0.606 (puntos 11 vs 25, ~72 % mostrado) frente a misma llave 0.675–0.906 (p13), 0.528–0.870 (p11), 0.08–0.79 (p15), 0.12–0.74 (p25). Plan acordado para v5: anclar la franja en la **línea profunda** del canal, subir resolución lateral (rejilla 24×48, franja 96×256, dimensiones 1152), marcar el ancla en el diagnóstico, registrar puntajes de líneas en `[KeyDimple]` y recalibrar con `tool/dimple_eval.dart`. Además: ponderar mejor las referencias (ignorar/dar menos peso a referencias outlier) y no permitir “Keep shot” con similitud tan baja sin aviso fuerte.
 - **Play Store:** bloqueado. `android/app/build.gradle.kts` aún firma release con la clave **debug**. Faltan keystore de subida + `key.properties`, icono adaptativo/splash, política de privacidad, formulario Data Safety, capturas/feature graphic/textos, AAB firmado y prueba cerrada (12 testers/14 días si la cuenta es nueva).
 - Opcional: crear GitHub Releases por tag con `gh` adjuntando APK/AAB.
 - No hay README ni CHANGELOG en la raíz; `docs/PUBLISHING.md` documenta publicación.
@@ -151,7 +151,28 @@ Objetivo: pasar de “la app falló” a la causa concreta en pocos minutos. Cas
 | Copia `.klbak` | **Ajustes -> Copia de seguridad -> Exportar** | Única vía para sacar datos reales de un build **release** |
 | Overlays en vivo | Pantalla de cámara y hoja de resultados | Confirmar en el momento qué está viendo la app |
 
-**Aviso importante sobre los logs:** `DebugLog` (`lib/services/debug_log.dart`) intercepta `debugPrint` y guarda en archivo las líneas que empiezan por `[Key`, con sello UTC ISO-8601. En debug se instala siempre. En release, el interruptor oculto (7 toques en la entrada de versión dentro de Ajustes; crea `.key_library_diagnostics_enabled`) instala el sink, pero **casi todos los `debugPrint` del código están dentro de `if (kDebugMode)`**, así que en release no se escribe texto útil. Para logs de texto: build debug. Para datos de release: `.klbak` + imágenes de diagnóstico. (Mejora pendiente si se quiere diagnóstico persistente en release: hacer que el gating de logs dependa también del marcador de diagnóstico, no solo de `kDebugMode`.)
+**Aviso importante sobre los logs:** `DebugLog` (`lib/services/debug_log.dart`) intercepta `debugPrint` y guarda en archivo las líneas que empiezan por `[Key`, con sello UTC ISO-8601. Los logs y overlays de detección se controlan con la constante de compilación `kKeyDiagnostics` (`lib/services/diagnostics.dart`): activa en builds debug y, en builds release, solo si se compila con `--dart-define=KEY_DIAGNOSTICS=true`. Sin ese define, el release normal no emite logs ni overlays (y el interruptor oculto de Ajustes ya no es necesario para logs; sigue existiendo para el marcador persistente).
+
+**Build release con diagnóstico (AOT, misma firma y datos que el release normal; sigue sin ser debuggable):**
+
+```powershell
+flutter build apk --release --split-per-abi --dart-define=KEY_DIAGNOSTICS=true
+```
+
+Con él los `[Key...]` salen por `adb logcat -s flutter` y se guardan las imágenes de Detección en la BD, pero `run-as` sigue fallando: los datos se sacan con `.klbak`.
+
+**Build debuggable (JIT, para `run-as` y logs en archivo; es el que está instalado ahora en el S24):**
+
+```powershell
+flutter build apk --debug --split-per-abi --target-platform android-arm64
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -s RFCY204GERB install -r build\app\outputs\flutter-apk\app-arm64-v8a-debug.apk
+```
+
+No marcar `isDebuggable = true` en el build type `release`: Flutter lo trata como build debug (JIT, ignorando AOT) y el APK “release” generado no sirve. El APK debug arm64 pesa ~109 MB, usa la misma firma debug y su `versionCode` (2034 para `+34`, prefijo 2000) coincide con el split arm64, así que actualiza sin desinstalar ni perder datos. Es más lento (JIT), solo para depurar. Para extraer archivos por USB, redirigir con `cmd /c` (el `>` de PowerShell 5 corrompe binarios):
+
+```powershell
+cmd /c "`"$adb`" -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library.sqlite > key_library.sqlite"
+```
 
 ### 2. Obtener los datos del teléfono
 
@@ -160,7 +181,7 @@ Objetivo: pasar de “la app falló” a la causa concreta en pocos minutos. Cas
 1. En la app: **Ajustes -> Copia de seguridad -> Exportar**, elegir carpeta (p. ej. Descargas).
 2. En la PC: `adb -s RFCY204GERB pull /sdcard/Download/<archivo>.klbak`. También sirve pasar el archivo por USB o nube.
 
-**Build debug** (firma distinta a release: no se instala encima sin desinstalar; la desinstalación borra los datos de la app, exporta antes `.klbak` si hacen falta):
+**Build debug** (misma firma debug que el release actual, pero lento y ~200 MB; el build release de diagnóstico de arriba es preferible para pruebas reales):
 
 ```powershell
 flutter run -d RFCY204GERB                         # logs [Key...] en consola
@@ -168,8 +189,8 @@ adb -s RFCY204GERB logcat -v time -s flutter       # o por logcat
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb -s RFCY204GERB shell am force-stop com.keylibrary.offline_key_identifier
 & $adb -s RFCY204GERB shell "run-as com.keylibrary.offline_key_identifier ls -la databases"
-& $adb -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library_debug.log > key_library_debug.log
-& $adb -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library.sqlite > key_library.sqlite
+cmd /c "`"$adb`" -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library_debug.log > key_library_debug.log"
+cmd /c "`"$adb`" -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library.sqlite > key_library.sqlite"
 ```
 
 Si faltan escrituras recientes, copiar también `key_library.sqlite-wal` y `key_library.sqlite-shm` (mismo comando con `cat`).

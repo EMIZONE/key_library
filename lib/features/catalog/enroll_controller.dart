@@ -6,6 +6,7 @@ import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/reference_library_item.dart';
 import '../../domain/use_cases/enroll_key.dart';
+import '../../services/diagnostics.dart';
 import '../../services/matching/enrollment_policy.dart';
 
 class EnrollController extends ChangeNotifier {
@@ -115,7 +116,7 @@ class EnrollController extends ChangeNotifier {
     final threshold = _enrollKey.policy.thresholds.minPairwiseSimilarity;
     if (force && _samples.isNotEmpty) {
       _lastAcceptanceNote = 'Capturada ✓ · Conservada';
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         final align = _enrollKey.policy.comparator.compare(
           _samples.first,
           sample,
@@ -140,7 +141,7 @@ class EnrollController extends ChangeNotifier {
             'se añadió. Las tomas aceptadas se conservaron. ${evaluation.message}';
         _lastRejectionIssue = evaluation.issue;
         _lastAcceptanceNote = null;
-        if (kDebugMode) {
+        if (kKeyDiagnostics) {
           final align = _enrollKey.policy.comparator.compare(
             _samples.first,
             sample,
@@ -173,7 +174,7 @@ class EnrollController extends ChangeNotifier {
           : health.hasSevereOutlier
           ? 'Capturada ✓ · Una toma difiere'
           : null;
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         final align = _enrollKey.policy.comparator.compare(
           _samples.first,
           sample,
@@ -199,7 +200,7 @@ class EnrollController extends ChangeNotifier {
       }
     } else {
       _lastAcceptanceNote = null;
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint('[KeyEnroll] candidate accepted: first reference');
       }
     }
@@ -361,7 +362,7 @@ class EnrollController extends ChangeNotifier {
             'la última toma o borra las muestras para empezar de nuevo.';
         _saving = false;
         notifyListeners();
-        if (kDebugMode) {
+        if (kKeyDiagnostics) {
           debugPrint(
             '[KeyEnroll] save rejected: forceSave=${_sampleForced.any((forced) => forced)} '
             'issue=${evaluation.issue.name} '
@@ -376,7 +377,7 @@ class EnrollController extends ChangeNotifier {
         return null;
       }
       final accepted = evaluation as EnrollmentAccepted;
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         final health = _enrollKey.policy.referenceHealth(_samples);
         debugPrint(
           '[KeyEnroll] save accepted: forceSave=${_sampleForced.any((forced) => forced)} '

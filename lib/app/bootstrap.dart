@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 import '../../data/repositories/capture_temp_cleanup.dart';
@@ -11,6 +10,7 @@ import '../../domain/use_cases/enroll_key.dart';
 import '../../domain/use_cases/identify_key.dart';
 import '../../services/camera/camera_capture_adapter.dart';
 import '../../services/debug_log.dart';
+import '../../services/diagnostics.dart';
 import '../../services/matching/dimple_comparator.dart';
 import '../../services/matching/enrollment_policy.dart';
 import '../../services/matching/match_decision_policy.dart';
@@ -34,7 +34,7 @@ class AppBootstrap {
     try {
       final directory = Directory(await sqflite.getDatabasesPath());
       DebugLog.configureDefaultDirectory(directory);
-      if (kDebugMode || DebugLog.isPersistentlyEnabled) {
+      if (kKeyDiagnostics || DebugLog.isPersistentlyEnabled) {
         DebugLog.install(directory: directory);
       }
     } on Object {

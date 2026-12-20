@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:image/image.dart' as img;
 
 import '../../domain/models/capture_quality.dart';
@@ -9,6 +9,7 @@ import '../../domain/models/capture_region.dart';
 import '../../domain/models/mat_quad.dart';
 import '../../domain/models/processed_key_image.dart';
 import '../../domain/ports/image_preprocessor.dart';
+import '../diagnostics.dart';
 import 'homography.dart';
 import 'image_quality_estimator.dart';
 import 'key_geometry.dart';
@@ -34,7 +35,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       maxFragmentRatio: 1.15,
       rejectBoundaryContact: false,
     ),
-    this.enableDiagnostics = kDebugMode,
+    this.enableDiagnostics = kKeyDiagnostics,
   });
 
   final ImageQualityEstimator qualityEstimator;
@@ -80,7 +81,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     final segMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
     if (segmentation is SegmentationFailure) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint(
           '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
           'failed=${segmentation.issue.name}',
@@ -91,7 +92,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       );
     }
     final segmented = segmentation as SegmentationSuccess;
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       SegmentationComponent? selected;
       for (final component in segmented.components) {
         if (component.selected) {
@@ -115,7 +116,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     final guideArea = guide.width * guide.height;
     if (segmented.selectedArea > guideArea * 0.22 ||
         segmented.selectedElongation < 1.75) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint(
           '[KeySeg] rejected mask quality: areaFraction='
           '${(segmented.selectedArea / guideArea).toStringAsFixed(3)} '
@@ -128,7 +129,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       );
     }
     if (qualityEstimator.isBlurry(originalGuide)) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint(
           '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
           'failed=blurred',
@@ -146,7 +147,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       );
     }
     if (frame.clipped) {
-      if (kDebugMode) {
+      if (kKeyDiagnostics) {
         debugPrint(
           '[KeyGeometry] clipped=true tipNearBoundaryOrWindowOutsideGuide '
           'frameWindow=${frame.windowSize.toStringAsFixed(1)}',
@@ -158,7 +159,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     }
     final geometryMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       debugPrint(
         '[KeyGeometry] roughFrame window=${frame.windowSize.toStringAsFixed(1)} '
         'center=(${frame.centerX.toStringAsFixed(1)},'
@@ -214,7 +215,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       diagnostic = _buildDiagnosticOverlay(crop, segmented, frame, processed);
     }
     final overlayMs = total.elapsedMilliseconds - mark;
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       debugPrint(
         '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
         'geometry=${geometryMs}ms rectify=${rectifyMs}ms '
@@ -638,7 +639,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         best.inlierCount >= 4 &&
         best.slope.isFinite &&
         best.slope.abs() <= 0.12;
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       debugPrint(
         '[KeyGeometry] spineDiag topScore=${topFit.score.toStringAsFixed(3)} '
         'topInlier=${topFit.inlierFraction.toStringAsFixed(2)} '

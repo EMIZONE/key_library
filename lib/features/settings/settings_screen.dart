@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +10,7 @@ import '../../app/settings_controller.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/backup/backup_service.dart';
 import '../../services/debug_log.dart';
+import '../../services/diagnostics.dart';
 import '../../services/security/app_lock_service.dart';
 import '../lock/lock_screen.dart';
 
@@ -52,7 +52,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// rotating diagnostic log in release builds.
   void _onVersionTap() {
     final s = AppStrings.of(context);
-    if (kDebugMode) {
+    if (kKeyDiagnostics) {
       _showMessage(s.t('Diagnóstico activo en desarrollo'));
       return;
     }

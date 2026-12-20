@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
+import '../../services/diagnostics.dart';
 
 /// A difference at or above this fraction of the largest tooth depth is
 /// shaded in the comparison graphic. It is a display aid, not a match
@@ -745,7 +745,7 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
         '${selected.alignment.shift}|${selected.alignment.scale}|'
         '${selected.alignment.flipped}|${selected.alignment.reversed}|'
         '$_showOriginalScan';
-    if (kDebugMode && overlayLogKey != _lastOverlayLogKey) {
+    if (kKeyDiagnostics && overlayLogKey != _lastOverlayLogKey) {
       _lastOverlayLogKey = overlayLogKey;
       debugPrint(
         '[KeyOverlay] ref=${selected.index + 1} '

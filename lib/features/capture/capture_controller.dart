@@ -9,6 +9,7 @@ import '../../domain/ports/camera_capture.dart';
 import '../../domain/ports/embedding_extractor.dart';
 import '../../domain/ports/image_preprocessor.dart';
 import '../../services/camera/preview_quality_analyzer.dart';
+import '../../services/diagnostics.dart';
 import 'camera_feedback.dart';
 
 class CapturedKeyResult {
@@ -229,7 +230,7 @@ class CaptureController extends ChangeNotifier {
   }
 
   void _log(String message) {
-    if (kDebugMode) debugPrint('[KeyCapture] $message');
+    if (kKeyDiagnostics) debugPrint('[KeyCapture] $message');
   }
 
   void setActive(bool active) {
