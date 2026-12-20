@@ -16,28 +16,27 @@ Desde la raíz del proyecto:
 
 ```powershell
 # Sube la versión de parche y el número de compilación (0.28.2 -> 0.28.3)
-.\tool\release.cmd
+.\tool\release.ps1
 
 # Versión concreta y nota para el commit
-.\tool\release.cmd -Version 0.29.0 -Message "Ajuste de llaves de puntos"
+.\tool\release.ps1 -Version 0.29.0 -Message "Ajuste de llaves de puntos"
 
 # Compilar APKs por ABI en lugar del App Bundle (AAB)
-.\tool\release.cmd -Apk
+.\tool\release.ps1 -Apk
 
 # Sin compilar (más rápido)
-.\tool\release.cmd -SkipBuild
+.\tool\release.ps1 -SkipBuild
 
 # Crear commit y etiqueta solo en local, sin subir
-.\tool\release.cmd -NoPush
+.\tool\release.ps1 -NoPush
 
 # Ver qué haría sin modificar nada
-.\tool\release.cmd -DryRun
+.\tool\release.ps1 -DryRun
 ```
 
-El envoltorio `release.cmd` ejecuta el script de PowerShell con permisos
-solo para ese proceso, aunque la ejecución de scripts esté deshabilitada en el
-sistema. También puedes ejecutar `tool\release.ps1` directamente si tienes la
-política de ejecución permitida (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`).
+La política de ejecución `RemoteSigned` del usuario permite ejecutar el script
+directamente. Si algún día se bloquea, el envoltorio `tool\release.cmd` hace lo
+mismo habilitando los scripts solo para ese proceso.
 
 Si se ejecuta sin `-Version`, se incrementa la versión de parche
 (`x.y.(z+1)`). El número de compilación (`+N`) siempre se incrementa.
