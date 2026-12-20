@@ -301,9 +301,33 @@ class DimpleBandDetector {
       );
     }
     if (hasRelief) {
+      // The best-scoring window has a plateau when the relief region is wider
+      // than the band, so its argmax jumps between captures. Re-centre the
+      // band on the relief-weighted centroid of the nearby columns instead.
+      final margin = (faceWidth * 0.12).round();
+      final from = math.max(startMin, bestStart - margin);
+      final to = math.min(startMax + bandWidth, bestStart + bandWidth + margin);
+      final floor = baseline * 1.15;
+      var weightSum = 0.0;
+      var weightedX = 0.0;
+      for (var x = from; x < to; x++) {
+        if (coverage[x] <= 0) continue;
+        final w = smooth[x] - floor;
+        if (w <= 0) continue;
+        weightSum += w;
+        weightedX += w * x;
+      }
+      var left = bestStart.toDouble();
+      if (weightSum > 1e-6) {
+        final center = weightedX / weightSum;
+        left = (center - bandWidth / 2.0).clamp(
+          startMin.toDouble(),
+          startMax.toDouble(),
+        );
+      }
       return DimpleBand(
-        left: bestStart.toDouble(),
-        right: (bestStart + bandWidth).toDouble(),
+        left: left,
+        right: left + bandWidth,
         source: DimpleBandSource.relief,
         faceWidthPx: faceWidth,
         minX: minX,

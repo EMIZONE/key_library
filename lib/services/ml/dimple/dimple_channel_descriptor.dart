@@ -31,8 +31,9 @@ class DimpleChannelAnalysis {
 /// Instead of relying on individual dimple detections, the dimple channel
 /// located by [DimpleBandDetector] is resampled into a narrow strip, row
 /// brightness drift is removed, its local contrast is equalised (CLAHE) and
-/// its gradient magnitude is pooled into a 24 × 48 grid. Head and tip ends
-/// ([verticalTrimFraction]) are ignored. The centred, L2-normalised grid
+/// each strip row is contrast-normalised before its gradient magnitude is
+/// pooled into a 24 × 48 grid. Head and tip ends ([verticalTrimFraction])
+/// are ignored. The centred, L2-normalised grid
 /// correlates the edge pattern of the channel, which is far less sensitive to
 /// lighting changes, specular highlights and missed dimples than a list of
 /// detected centres.
@@ -181,7 +182,47 @@ class DimpleChannelDescriptor {
 
     final enhanced = _clahe(values, weights);
 
-    // Soft gradient-magnitude map of the locally equalised channel.
+    // Per-row contrast normalisation of the equalised channel: scale each
+    // strip row to unit standard deviation (re-centred around mid-grey) so a
+    // row that happens to catch a specular highlight does not dominate the
+    // gradient energy over rows where the dimples are clearly visible.
+    final normalised = Float64List(count);
+    for (var sy = 0; sy < stripHeight; sy++) {
+      final rowStart = sy * stripWidth;
+      var rowSum = 0.0;
+      var rowWeight = 0.0;
+      for (var sx = 0; sx < stripWidth; sx++) {
+        final i = rowStart + sx;
+        final w = weights[i];
+        if (w <= 0.05) continue;
+        rowSum += enhanced[i] * w;
+        rowWeight += w;
+      }
+      if (rowWeight <= 0.0) {
+        continue;
+      }
+      final rowMean = rowSum / rowWeight;
+      var rowVariance = 0.0;
+      for (var sx = 0; sx < stripWidth; sx++) {
+        final i = rowStart + sx;
+        final w = weights[i];
+        if (w <= 0.05) continue;
+        final d = enhanced[i] - rowMean;
+        rowVariance += d * d * w;
+      }
+      final rowStd = math.sqrt(rowVariance / rowWeight);
+      final scale = rowStd < 1.0 ? 1.0 : 32.0 / rowStd;
+      for (var sx = 0; sx < stripWidth; sx++) {
+        final i = rowStart + sx;
+        normalised[i] = weights[i] > 0.05
+            ? ((enhanced[i] - rowMean) * scale + 128.0)
+                  .clamp(0.0, 255.0)
+                  .toDouble()
+            : 128.0;
+      }
+    }
+
+    // Soft gradient-magnitude map of the contrast-normalised channel.
     final gradient = Float64List(count);
     var energySum = 0.0;
     var energyCount = 0;
@@ -195,8 +236,9 @@ class DimpleChannelDescriptor {
             weights[i + stripWidth] <= 0.05) {
           continue;
         }
-        final gx = (enhanced[i + 1] - enhanced[i - 1]) * 0.5;
-        final gy = (enhanced[i + stripWidth] - enhanced[i - stripWidth]) * 0.5;
+        final gx = (normalised[i + 1] - normalised[i - 1]) * 0.5;
+        final gy =
+            (normalised[i + stripWidth] - normalised[i - stripWidth]) * 0.5;
         final magnitude = math.sqrt(gx * gx + gy * gy) * weights[i];
         gradient[i] = magnitude;
         energySum += magnitude;

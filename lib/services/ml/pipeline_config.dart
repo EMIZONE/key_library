@@ -25,8 +25,8 @@ class PipelineContract {
   // fingerprint of the rectified channel around the dimple relief.
   // Detected dimple circles are kept only for visual diagnostics and the
   // capture gate; they do not drive the comparison.
-  static const String dimplePipelineId = 'key-dimple-v5.p1';
-  static const String dimplePreprocessingVersion = 'dimple-channel-gradient-v5';
+  static const String dimplePipelineId = 'key-dimple-v6.p1';
+  static const String dimplePreprocessingVersion = 'dimple-channel-gradient-v6';
   static const int dimpleDimensions = 1152;
   static const int dimpleGridColumns = 24;
   static const int dimpleGridRows = 48;

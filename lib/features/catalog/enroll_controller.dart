@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'dart:math' as math;
+
 import '../../domain/models/capture_quality.dart';
 import '../../domain/models/enrollment_result.dart';
 import '../../domain/models/key_profile.dart';
@@ -83,14 +85,20 @@ class EnrollController extends ChangeNotifier {
   double? get lastRejectionSimilarity => _lastRejectionSimilarity;
 
   /// Whether the user may still force-keep the last rejected shot. Dimple
-  /// keys block the override when the candidate is wildly different from the
-  /// existing references: such forced references were shown to pollute
-  /// matching. Teeth keys keep the unrestricted override.
+  /// keys block the override when the candidate does not even reach the
+  /// enrollment similarity to the existing references (a forced inconsistent
+  /// reference was shown to poison matching). A shot that does reach it but
+  /// fails the per-reference agreement can still be kept. Teeth keys keep the
+  /// unrestricted override.
   bool get canForceLastRejection {
     if (keyType != KeyType.dimple) return true;
     final similarity = _lastRejectionSimilarity;
-    return similarity != null &&
-        similarity >= EnrollmentConfig.dimpleForceGuardSimilarity;
+    if (similarity == null) return false;
+    final required = math.max(
+      EnrollmentConfig.dimpleForceGuardSimilarity,
+      _enrollKey.policy.thresholds.minPairwiseSimilarity,
+    );
+    return similarity >= required;
   }
 
   /// Non-blocking note when the most recent accepted shot looked nearly

@@ -50,7 +50,7 @@ void main() {
         enrollKey: EnrollKey(
           repository: repository,
           policy: const EnrollmentPolicy(
-            thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.35),
+            thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.45),
             comparator: DimpleComparator(),
           ),
           pipelineId: PipelineContract.dimplePipelineId,
@@ -67,6 +67,12 @@ void main() {
       expect(controller.lastRejectionIssue, CaptureIssue.inconsistentCaptures);
       expect(controller.lastRejectionSimilarity, lessThan(0.30));
       // The UI must not offer "Keep shot" for such a weak candidate.
+      expect(controller.canForceLastRejection, isFalse);
+      // A 2x5 patch gives cosine 0.395: above the old 0.30 guard, but still
+      // below the dimple enrollment threshold (0.45), so forcing stays blocked.
+      expect(controller.addSample(block(22, 10, 2, 5)), isFalse);
+      expect(controller.lastRejectionSimilarity, greaterThan(0.30));
+      expect(controller.lastRejectionSimilarity, lessThan(0.45));
       expect(controller.canForceLastRejection, isFalse);
     },
   );

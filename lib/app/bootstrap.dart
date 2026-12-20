@@ -89,7 +89,7 @@ class AppBootstrap {
     final dimpleEnrollKey = EnrollKey(
       repository: repository,
       policy: const EnrollmentPolicy(
-        thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.35),
+        thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.45),
         comparator: DimpleComparator(),
       ),
       pipelineId: PipelineContract.dimplePipelineId,
