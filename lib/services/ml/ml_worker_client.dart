@@ -146,21 +146,39 @@ class MlWorkerClient {
     return result.future;
   }
 
+  /// Zero-copy send of a large byte buffer to the worker isolate.
+  static Object _transfer(Uint8List bytes) =>
+      TransferableTypedData.fromList(<Uint8List>[bytes]);
+
+  /// Receives a worker byte buffer, transferring ownership when possible
+  /// instead of copying it again.
+  static Uint8List _bytes(Object? value) {
+    if (value is TransferableTypedData) {
+      return value.materialize().asUint8List();
+    }
+    if (value is Uint8List) return value;
+    if (value is List<int>) return Uint8List.fromList(value);
+    return Uint8List.fromList(normalizeByteList(value));
+  }
+
+  static Uint8List? _optionalBytes(Object? value) {
+    final bytes = _bytes(value);
+    return bytes.isEmpty ? null : bytes;
+  }
+
   Future<PreprocessWorkerResult> preprocess(
     Uint8List jpegBytes, {
     CaptureRegion? region,
   }) async {
     final message = await _request('preprocess', <String, Object?>{
-      'jpeg': jpegBytes,
+      'jpeg': _transfer(jpegBytes),
       if (region != null && region.isUsable) 'region': region.toJson(),
     });
     if (message['success'] == true) {
       final width = message['width'] as int;
       final height = message['height'] as int;
-      final rgb = Uint8List.fromList(normalizeByteList(message['rgb']));
-      final mask = Uint8List.fromList(normalizeByteList(message['mask']));
-      final thumbnailBytes = normalizeByteList(message['thumbnailJpeg']);
-      final diagnosticBytes = normalizeByteList(message['diagnosticJpeg']);
+      final rgb = _bytes(message['rgb']);
+      final mask = _bytes(message['mask']);
       KeySpineSide spineSide;
       try {
         spineSide = KeySpineSide.values.byName(
@@ -176,13 +194,10 @@ class MlWorkerClient {
           rgb: rgb,
           mask: mask,
           spineSide: spineSide,
+          cacheToken: message['token'] as int?,
         ),
-        thumbnailJpeg: thumbnailBytes.isEmpty
-            ? null
-            : Uint8List.fromList(thumbnailBytes),
-        diagnosticJpeg: diagnosticBytes.isEmpty
-            ? null
-            : Uint8List.fromList(diagnosticBytes),
+        thumbnailJpeg: _optionalBytes(message['thumbnailJpeg']),
+        diagnosticJpeg: _optionalBytes(message['diagnosticJpeg']),
       );
     }
     final rawIssues = message['issues'];
@@ -210,16 +225,14 @@ class MlWorkerClient {
     CaptureRegion? region,
   }) async {
     final message = await _request('preprocessDimple', <String, Object?>{
-      'jpeg': jpegBytes,
+      'jpeg': _transfer(jpegBytes),
       if (region != null && region.isUsable) 'region': region.toJson(),
     });
     if (message['success'] == true) {
       final width = message['width'] as int;
       final height = message['height'] as int;
-      final rgb = Uint8List.fromList(normalizeByteList(message['rgb']));
-      final mask = Uint8List.fromList(normalizeByteList(message['mask']));
-      final thumbnailBytes = normalizeByteList(message['thumbnailJpeg']);
-      final diagnosticBytes = normalizeByteList(message['diagnosticJpeg']);
+      final rgb = _bytes(message['rgb']);
+      final mask = _bytes(message['mask']);
       return PreprocessWorkerResult.success(
         ProcessedKeyImage(
           width: width,
@@ -227,24 +240,26 @@ class MlWorkerClient {
           rgb: rgb,
           mask: mask,
           spineSide: KeySpineSide.none,
+          cacheToken: message['token'] as int?,
         ),
-        thumbnailJpeg: thumbnailBytes.isEmpty
-            ? null
-            : Uint8List.fromList(thumbnailBytes),
-        diagnosticJpeg: diagnosticBytes.isEmpty
-            ? null
-            : Uint8List.fromList(diagnosticBytes),
+        thumbnailJpeg: _optionalBytes(message['thumbnailJpeg']),
+        diagnosticJpeg: _optionalBytes(message['diagnosticJpeg']),
       );
     }
     return PreprocessWorkerResult.failure(_parseIssues(message['issues']));
   }
 
   Future<List<double>> embedDimple(ProcessedKeyImage image) async {
+    final token = image.cacheToken;
     final message = await _request('embedDimple', <String, Object?>{
       'width': image.width,
       'height': image.height,
-      'rgb': image.rgb,
-      'mask': image.mask,
+      if (token != null)
+        'token': token
+      else ...<String, Object?>{
+        'rgb': _transfer(image.rgb),
+        'mask': _transfer(image.mask),
+      },
     });
     final vectorRaw = message['vector'];
     if (vectorRaw is! List) {
@@ -281,12 +296,17 @@ class MlWorkerClient {
   }
 
   Future<List<double>> embed(ProcessedKeyImage image) async {
+    final token = image.cacheToken;
     final message = await _request('embed', <String, Object?>{
       'width': image.width,
       'height': image.height,
-      'rgb': image.rgb,
-      'mask': image.mask,
       'spineSide': image.spineSide.name,
+      if (token != null)
+        'token': token
+      else ...<String, Object?>{
+        'rgb': _transfer(image.rgb),
+        'mask': _transfer(image.mask),
+      },
     });
     final vectorRaw = message['vector'];
     if (vectorRaw is! List) {

@@ -207,7 +207,11 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         CaptureQuality(<CaptureIssue>[CaptureIssue.ambiguousMask]),
       );
     }
-    final thumbnail = source.encodeThumbnailJpeg(maxSide: 384, quality: 65);
+    final thumbnail = _encodeGuideThumbnail(
+      originalGuide,
+      maxSide: 384,
+      quality: 65,
+    );
     final thumbMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
     Uint8List? diagnostic;
@@ -230,6 +234,69 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       thumbnailJpeg: thumbnail,
       diagnosticJpeg: diagnostic,
     );
+  }
+
+  /// Review thumbnail taken from the 768 px guide crop (already resampled)
+  /// instead of shrinking the full-resolution photo again.
+  static Uint8List? _encodeGuideThumbnail(
+    RgbImageData guide, {
+    int maxSide = 384,
+    int quality = 65,
+  }) {
+    try {
+      final gw = guide.width;
+      final gh = guide.height;
+      final sourceMax = math.max(gw, gh);
+      final int tw;
+      final int th;
+      if (sourceMax <= maxSide) {
+        tw = gw;
+        th = gh;
+      } else {
+        final scale = maxSide / sourceMax;
+        tw = math.max(1, (gw * scale).round());
+        th = math.max(1, (gh * scale).round());
+      }
+      final small = Uint8List(tw * th * 3);
+      final stepX = gw / tw;
+      final stepY = gh / th;
+      var write = 0;
+      for (var y = 0; y < th; y++) {
+        final y0 = (y * stepY).floor();
+        final y1 = math.min(gh, math.max(y0 + 1, ((y + 1) * stepY).ceil()));
+        for (var x = 0; x < tw; x++) {
+          final x0 = (x * stepX).floor();
+          final x1 = math.min(gw, math.max(x0 + 1, ((x + 1) * stepX).ceil()));
+          var r = 0;
+          var g = 0;
+          var b = 0;
+          var count = 0;
+          for (var sy = y0; sy < y1; sy++) {
+            var i = (sy * gw + x0) * 3;
+            for (var sx = x0; sx < x1; sx++) {
+              r += guide.rgb[i];
+              g += guide.rgb[i + 1];
+              b += guide.rgb[i + 2];
+              i += 3;
+              count++;
+            }
+          }
+          small[write++] = (r / count).round();
+          small[write++] = (g / count).round();
+          small[write++] = (b / count).round();
+        }
+      }
+      final image = img.Image.fromBytes(
+        width: tw,
+        height: th,
+        bytes: small.buffer,
+        bytesOffset: small.offsetInBytes,
+        order: img.ChannelOrder.rgb,
+      );
+      return Uint8List.fromList(img.encodeJpg(image, quality: quality));
+    } on Object {
+      return null;
+    }
   }
 
   /// Mild global auto-levels used before segmentation. Low-light captures with
@@ -326,18 +393,13 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       regionWidth = side;
       regionHeight = side;
     }
-    final rgb = Uint8List(size * size * 3);
-    for (var y = 0; y < size; y++) {
-      final sy = top + (y + 0.5) * regionHeight / size - 0.5;
-      for (var x = 0; x < size; x++) {
-        final sx = left + (x + 0.5) * regionWidth / size - 0.5;
-        final sample = source.sampleBilinear(sx, sy);
-        final index = (y * size + x) * 3;
-        rgb[index] = sample.r;
-        rgb[index + 1] = sample.g;
-        rgb[index + 2] = sample.b;
-      }
-    }
+    final rgb = source.resampleRegionBilinear(
+      left,
+      top,
+      regionWidth,
+      regionHeight,
+      size,
+    );
     return _GuideCrop(
       image: RgbImageData(width: size, height: size, rgb: rgb),
       left: left,
@@ -780,10 +842,12 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           // Clearly inside the selected key: one source sample is enough.
           final sx = crop.sourceX(gx);
           final sy = crop.sourceY(gy);
-          final sample = source.sampleBilinear(sx, sy);
+          final packed = source.sampleBilinearPacked(sx, sy);
+          final r = (packed >> 16) & 0xFF;
+          final g = (packed >> 8) & 0xFF;
+          final b = packed & 0xFF;
           outputMask[outIndex] = 255;
-          luma[outIndex] =
-              0.299 * sample.r + 0.587 * sample.g + 0.114 * sample.b;
+          luma[outIndex] = 0.299 * r + 0.587 * g + 0.114 * b;
           continue;
         }
 
@@ -802,12 +866,15 @@ class KeyImagePreprocessor implements ImagePreprocessor {
             }
             final sx = crop.sourceX(sgx);
             final sy = crop.sourceY(sgy);
-            final sample = source.sampleBilinear(sx, sy);
+            final packed = source.sampleBilinearPacked(sx, sy);
+            final r = (packed >> 16) & 0xFF;
+            final g = (packed >> 8) & 0xFF;
+            final b = packed & 0xFF;
             // Match the auto-levels applied to the guide before segmentation.
             final adjusted = RgbSample(
-              (sample.r * toneGain + toneOffset).round().clamp(0, 255),
-              (sample.g * toneGain + toneOffset).round().clamp(0, 255),
-              (sample.b * toneGain + toneOffset).round().clamp(0, 255),
+              (r * toneGain + toneOffset).round().clamp(0, 255),
+              (g * toneGain + toneOffset).round().clamp(0, 255),
+              (b * toneGain + toneOffset).round().clamp(0, 255),
             );
             if (backgroundModel.isForeground(
                   adjusted.r,
@@ -816,7 +883,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
                 ) &&
                 _matchesKeyColour(adjusted, segmentation.keyColor)) {
               foregroundSamples++;
-              lumaSum += 0.299 * sample.r + 0.587 * sample.g + 0.114 * sample.b;
+              lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
             }
           }
         }

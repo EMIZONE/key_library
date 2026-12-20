@@ -15,6 +15,11 @@ class EnrollmentConfig {
   /// A newly accepted shot at or above this similarity to an existing
   /// reference gets a non-blocking "similar angle" note. It is never rejected.
   static const double duplicateSimilarityThreshold = 0.995;
+
+  /// Dimple keys only: a rejected candidate below this raw similarity to the
+  /// existing references cannot be force-kept ("Keep shot"). Real captures
+  /// showed forced references at 0.16-0.20 poisoning the reference set.
+  static const double dimpleForceGuardSimilarity = 0.30;
 }
 
 class EnrollmentThresholds {

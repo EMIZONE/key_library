@@ -224,23 +224,36 @@ class _EnrollScreenState extends State<EnrollScreen> {
         count < EnrollmentConfig.maximumSamples &&
         _controller.lastRejectionIssue == CaptureIssue.inconsistentCaptures &&
         _controller.message != null) {
+      final canForce = _controller.canForceLastRejection;
       final keep = await showDialog<bool>(
         context: context,
         builder: (BuildContext dialogContext) => AlertDialog(
-          title: const Text('¿Conservar esta toma?'),
-          content: const Text(
-            'Esta toma se parece menos que de costumbre a las demás de la misma llave. '
-            '¿Guardarla igualmente como referencia? Puedes deshacerla antes de guardar.',
+          title: Text(
+            canForce ? '¿Conservar esta toma?' : 'Esta toma no coincide',
+          ),
+          content: Text(
+            canForce
+                ? 'Esta toma se parece menos que de costumbre a las demás de la misma llave. '
+                      '¿Guardarla igualmente como referencia? Puedes deshacerla antes de guardar.'
+                : 'Esta toma difiere demasiado de las referencias de esta llave, '
+                      'así que no se guardará. Repítela con buena luz y la llave centrada.',
           ),
           actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Repetir'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Conservar toma'),
-            ),
+            if (canForce)
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Repetir'),
+              ),
+            if (canForce)
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Conservar toma'),
+              )
+            else
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Repetir'),
+              ),
           ],
         ),
       );

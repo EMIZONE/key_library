@@ -3,9 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_key_identifier/domain/models/capture_quality.dart';
+import 'package:offline_key_identifier/domain/models/key_type.dart';
 import 'package:offline_key_identifier/domain/use_cases/enroll_key.dart';
 import 'package:offline_key_identifier/features/catalog/enroll_controller.dart';
+import 'package:offline_key_identifier/services/matching/dimple_comparator.dart';
 import 'package:offline_key_identifier/services/matching/enrollment_policy.dart';
+import 'package:offline_key_identifier/services/ml/pipeline_config.dart';
 
 import '../support/fakes.dart';
 
@@ -19,6 +22,55 @@ List<double> _at(double degrees) {
 }
 
 void main() {
+  test(
+    'dimple enrollment blocks keeping a shot that barely resembles the key',
+    () {
+      List<double> block(
+        int startRow,
+        int startCol,
+        int rowCount,
+        int colCount,
+      ) {
+        final values = List<double>.filled(
+          PipelineContract.dimpleDimensions,
+          0.0,
+        );
+        final cells = rowCount * colCount;
+        for (var r = startRow; r < startRow + rowCount; r++) {
+          for (var c = startCol; c < startCol + colCount; c++) {
+            values[r * PipelineContract.dimpleGridColumns + c] =
+                1 / math.sqrt(cells);
+          }
+        }
+        return values;
+      }
+
+      final repository = FakeKeyProfileRepository();
+      final controller = EnrollController(
+        enrollKey: EnrollKey(
+          repository: repository,
+          policy: const EnrollmentPolicy(
+            thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.35),
+            comparator: DimpleComparator(),
+          ),
+          pipelineId: PipelineContract.dimplePipelineId,
+          dimensions: PipelineContract.dimpleDimensions,
+        ),
+        dimensions: PipelineContract.dimpleDimensions,
+        keyType: KeyType.dimple,
+      );
+      addTearDown(controller.dispose);
+      // A solid 8x8 block versus a 2x2 patch inside it: cosine 0.25.
+      expect(controller.addSample(block(20, 8, 8, 8)), isTrue);
+      expect(controller.addSample(block(22, 10, 2, 2)), isFalse);
+      expect(controller.sampleCount, 1);
+      expect(controller.lastRejectionIssue, CaptureIssue.inconsistentCaptures);
+      expect(controller.lastRejectionSimilarity, lessThan(0.30));
+      // The UI must not offer "Keep shot" for such a weak candidate.
+      expect(controller.canForceLastRejection, isFalse);
+    },
+  );
+
   test('keeps accepted shots when a new candidate is inconsistent', () async {
     final repository = FakeKeyProfileRepository();
     final controller = EnrollController(
@@ -219,6 +271,8 @@ void main() {
       // A clearly different direction is normally refused.
       expect(controller.addSample(_axis(1, 4)), isFalse);
       expect(controller.sampleCount, 1);
+      // Teeth keys keep the unrestricted "keep shot" override.
+      expect(controller.canForceLastRejection, isTrue);
       // The explicit user override keeps it as the second reference.
       expect(controller.addSample(_axis(1, 4), force: true), isTrue);
       expect(controller.sampleCount, 2);

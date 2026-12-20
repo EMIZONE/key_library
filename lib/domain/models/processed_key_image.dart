@@ -29,6 +29,7 @@ class ProcessedKeyImage {
     required Uint8List rgb,
     required Uint8List mask,
     this.spineSide = KeySpineSide.none,
+    this.cacheToken,
   }) : rgb = rgb,
        mask = mask {
     if (width <= 0 || height <= 0) {
@@ -54,6 +55,11 @@ class ProcessedKeyImage {
   /// Set when the preprocessor found a confident straight spine and levelled
   /// the blade against it. [KeySpineSide.none] selects the centreline fallback.
   final KeySpineSide spineSide;
+
+  /// Opaque handle to the worker-side copy of this image, when the
+  /// preprocessor runs in the ML isolate. The descriptor extractor can then
+  /// reuse it instead of shipping rgb and mask back to the worker.
+  final int? cacheToken;
 
   int get foregroundPixels {
     var count = 0;

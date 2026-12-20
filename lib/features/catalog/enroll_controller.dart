@@ -54,6 +54,7 @@ class EnrollController extends ChangeNotifier {
   bool _saving = false;
   String? _message;
   CaptureIssue? _lastRejectionIssue;
+  double? _lastRejectionSimilarity;
   String? _lastAcceptanceNote;
   bool _disposed = false;
 
@@ -76,6 +77,21 @@ class EnrollController extends ChangeNotifier {
   /// Issue associated with the most recent refused candidate.
   CaptureIssue get lastRejectionIssue =>
       _lastRejectionIssue ?? CaptureIssue.inconsistentCaptures;
+
+  /// Raw similarity of the most recent refused candidate to the existing
+  /// references, when the enrollment policy provided one.
+  double? get lastRejectionSimilarity => _lastRejectionSimilarity;
+
+  /// Whether the user may still force-keep the last rejected shot. Dimple
+  /// keys block the override when the candidate is wildly different from the
+  /// existing references: such forced references were shown to pollute
+  /// matching. Teeth keys keep the unrestricted override.
+  bool get canForceLastRejection {
+    if (keyType != KeyType.dimple) return true;
+    final similarity = _lastRejectionSimilarity;
+    return similarity != null &&
+        similarity >= EnrollmentConfig.dimpleForceGuardSimilarity;
+  }
 
   /// Non-blocking note when the most recent accepted shot looked nearly
   /// identical to an earlier reference.
@@ -116,6 +132,8 @@ class EnrollController extends ChangeNotifier {
     final threshold = _enrollKey.policy.thresholds.minPairwiseSimilarity;
     if (force && _samples.isNotEmpty) {
       _lastAcceptanceNote = 'Capturada ✓ · Conservada';
+      _lastRejectionSimilarity = null;
+      _lastRejectionIssue = null;
       if (kKeyDiagnostics) {
         final align = _enrollKey.policy.comparator.compare(
           _samples.first,
@@ -140,6 +158,7 @@ class EnrollController extends ChangeNotifier {
             'Esta nueva toma no coincidió con tus tomas anteriores, así que no '
             'se añadió. Las tomas aceptadas se conservaron. ${evaluation.message}';
         _lastRejectionIssue = evaluation.issue;
+        _lastRejectionSimilarity = evaluation.minPairwiseSimilarity;
         _lastAcceptanceNote = null;
         if (kKeyDiagnostics) {
           final align = _enrollKey.policy.comparator.compare(
@@ -215,6 +234,7 @@ class EnrollController extends ChangeNotifier {
     _sampleForced.add(force);
     _message = null;
     _lastRejectionIssue = null;
+    _lastRejectionSimilarity = null;
     if (!_disposed) notifyListeners();
     return true;
   }
@@ -236,6 +256,7 @@ class EnrollController extends ChangeNotifier {
     }
     _message = null;
     _lastRejectionIssue = null;
+    _lastRejectionSimilarity = null;
     _lastAcceptanceNote = null;
     if (!_disposed) notifyListeners();
   }
@@ -249,6 +270,7 @@ class EnrollController extends ChangeNotifier {
     _sampleForced.clear();
     _message = null;
     _lastRejectionIssue = null;
+    _lastRejectionSimilarity = null;
     _lastAcceptanceNote = null;
     if (!_disposed) notifyListeners();
   }
@@ -281,6 +303,7 @@ class EnrollController extends ChangeNotifier {
     }
     _message = null;
     _lastRejectionIssue = null;
+    _lastRejectionSimilarity = null;
     _lastAcceptanceNote = null;
     if (!_disposed) notifyListeners();
   }
@@ -323,6 +346,7 @@ class EnrollController extends ChangeNotifier {
     _saving = true;
     _message = null;
     _lastRejectionIssue = null;
+    _lastRejectionSimilarity = null;
     _lastAcceptanceNote = null;
     if (!_disposed) notifyListeners();
     try {

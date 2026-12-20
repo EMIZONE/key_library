@@ -29,11 +29,13 @@ class DimpleChannelAnalysis {
 /// Dense channel descriptor for dimple keys.
 ///
 /// Instead of relying on individual dimple detections, the dimple channel
-/// located by [DimpleBandDetector] is resampled into a narrow strip, its local
-/// contrast is equalised (CLAHE) and its gradient magnitude is pooled into a
-/// 24 × 48 grid. The centred, L2-normalised grid correlates the edge pattern
-/// of the channel, which is far less sensitive to lighting changes, specular
-/// highlights and missed dimples than a list of detected centres.
+/// located by [DimpleBandDetector] is resampled into a narrow strip, row
+/// brightness drift is removed, its local contrast is equalised (CLAHE) and
+/// its gradient magnitude is pooled into a 24 × 48 grid. Head and tip ends
+/// ([verticalTrimFraction]) are ignored. The centred, L2-normalised grid
+/// correlates the edge pattern of the channel, which is far less sensitive to
+/// lighting changes, specular highlights and missed dimples than a list of
+/// detected centres.
 class DimpleChannelDescriptor {
   const DimpleChannelDescriptor._();
 
@@ -46,6 +48,11 @@ class DimpleChannelDescriptor {
   /// its width. It excludes the guide lines themselves (which are identical
   /// on different keys) while retaining the dimple channel between them.
   static const double bandInsetFraction = 0.06;
+
+  /// Fraction of the blade length ignored at the head and tip ends. The
+  /// shoulder/head and the rounded tip are shared by different keys and would
+  /// otherwise add similarity between unrelated keys.
+  static const double verticalTrimFraction = 0.07;
 
   static const int _tilesX = 4;
   static const int _tilesY = 16;
@@ -149,6 +156,29 @@ class DimpleChannelDescriptor {
       if (weights[i] <= 0.05) values[i] = meanValue;
     }
 
+    // Remove slow brightness drift along the key before equalising contrast:
+    // subtract each strip row's weighted mean (re-centred around mid-grey so
+    // the histogram bins stay valid). Otherwise a lighting gradient along the
+    // blade dominates the descriptor more than the dimple relief.
+    for (var sy = 0; sy < stripHeight; sy++) {
+      final rowStart = sy * stripWidth;
+      var rowSum = 0.0;
+      var rowWeight = 0.0;
+      for (var sx = 0; sx < stripWidth; sx++) {
+        final w = weights[rowStart + sx];
+        if (w <= 0.05) continue;
+        rowSum += values[rowStart + sx] * w;
+        rowWeight += w;
+      }
+      if (rowWeight <= 0.0) continue;
+      final rowMean = rowSum / rowWeight;
+      for (var sx = 0; sx < stripWidth; sx++) {
+        final i = rowStart + sx;
+        if (weights[i] <= 0.05) continue;
+        values[i] = (values[i] - rowMean + 128.0).clamp(0.0, 255.0).toDouble();
+      }
+    }
+
     final enhanced = _clahe(values, weights);
 
     // Soft gradient-magnitude map of the locally equalised channel.
@@ -208,31 +238,40 @@ class DimpleChannelDescriptor {
       if (coverageSum[i] < fullCellCoverage * 0.5) continue;
       cells[i] = gradientSum[i] / coverageSum[i];
     }
+    // Ignore the head and tip ends of the blade: their geometry is shared by
+    // unrelated keys, while the cut pattern lives in the central length. Only
+    // the central rows take part in centring and normalisation, so the ends
+    // stay exactly zero in the descriptor.
+    final trimRows = (rows * verticalTrimFraction).round();
+    final bool hasTrim = trimRows > 0 && rows > trimRows * 2;
+    final activeStart = hasTrim ? trimRows * columns : 0;
+    final activeEnd = hasTrim ? (rows - trimRows) * columns : cells.length;
+    final activeCount = activeEnd - activeStart;
 
     // Soft outlier clipping keeps a single specular edge from dominating the
     // descriptor, then centre and normalise so cosine similarity measures the
     // correlation of the edge pattern rather than its overall energy.
     var mean = 0.0;
-    for (final value in cells) {
-      mean += value;
+    for (var i = activeStart; i < activeEnd; i++) {
+      mean += cells[i];
     }
-    mean /= cells.length;
+    mean /= activeCount;
     var variance = 0.0;
-    for (final value in cells) {
-      final d = value - mean;
+    for (var i = activeStart; i < activeEnd; i++) {
+      final d = cells[i] - mean;
       variance += d * d;
     }
-    final std = math.sqrt(variance / cells.length);
+    final std = math.sqrt(variance / activeCount);
     if (!std.isFinite || std < 1e-6) return null;
     final cap = mean + 2.5 * std;
     var clippedMean = 0.0;
-    for (var i = 0; i < cells.length; i++) {
+    for (var i = activeStart; i < activeEnd; i++) {
       if (cells[i] > cap) cells[i] = cap;
       clippedMean += cells[i];
     }
-    clippedMean /= cells.length;
+    clippedMean /= activeCount;
     var normSquared = 0.0;
-    for (var i = 0; i < cells.length; i++) {
+    for (var i = activeStart; i < activeEnd; i++) {
       final centered = cells[i] - clippedMean;
       cells[i] = centered;
       normSquared += centered * centered;
@@ -240,7 +279,8 @@ class DimpleChannelDescriptor {
     final norm = math.sqrt(normSquared);
     if (!norm.isFinite || norm < 1e-9) return null;
     final descriptor = List<double>.unmodifiable(<double>[
-      for (final value in cells) value / norm,
+      for (var i = 0; i < cells.length; i++)
+        if (i >= activeStart && i < activeEnd) cells[i] / norm else 0.0,
     ]);
 
     final preview = Uint8List(count);

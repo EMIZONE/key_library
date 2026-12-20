@@ -73,23 +73,46 @@ class DimpleEngine {
     Uint8List jpegBytes, {
     CaptureRegion? region,
   }) {
+    final total = Stopwatch()..start();
+    // Camera stills are JPEG; fall back to format sniffing for other inputs
+    // without letting a failed JPEG probe abort the fallback.
     img.Image? source;
     try {
-      source = img.decodeImage(jpegBytes);
-      if (source != null) source = img.bakeOrientation(source);
+      source = img.decodeJpg(jpegBytes);
     } on Object {
       source = null;
+    }
+    if (source == null) {
+      try {
+        source = img.decodeImage(jpegBytes);
+      } on Object {
+        source = null;
+      }
+    }
+    if (source != null) {
+      // bakeOrientation copies the whole photo when there is nothing to fix;
+      // only pay for it when the photo carries a rotation.
+      final exif = source.exif.imageIfd;
+      if (exif.hasOrientation && exif.orientation != 1) {
+        source = img.bakeOrientation(source);
+      }
     }
     if (source == null) {
       return DimplePreprocessResult.failure(const <CaptureIssue>[
         CaptureIssue.decodeFailed,
       ]);
     }
+    final decodeMs = total.elapsedMilliseconds;
+    var mark = decodeMs;
     // Work from a 768 px guide crop for segmentation and rectification.
     const guideSize = 768;
     final crop = _cropGuide(source, region, guideSize);
+    final cropMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     final luma = _lumaOf(crop);
     final mask = _segmentBlade(luma, guideSize);
+    final segMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     if (mask == null) {
       if (kKeyDiagnostics)
         debugPrint('[KeyDimple] segmentation failed: no blade');
@@ -98,6 +121,8 @@ class DimpleEngine {
       ]);
     }
     final frame = _rectify(crop, mask);
+    final rectifyMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     if (frame == null) {
       if (kKeyDiagnostics) debugPrint('[KeyDimple] rectification failed');
       return DimplePreprocessResult.failure(const <CaptureIssue>[
@@ -111,6 +136,8 @@ class DimpleEngine {
       rectifiedMask,
       faceSize,
     );
+    final circlesMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     final points = detection.points;
     if (points.isEmpty) {
       return DimplePreprocessResult.failure(const <CaptureIssue>[
@@ -126,6 +153,8 @@ class DimpleEngine {
       faceSize,
       band: detection.band,
     );
+    final channelMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     if (channel == null) {
       if (kKeyDiagnostics) debugPrint('[KeyDimple] channel analysis failed');
       return DimplePreprocessResult.failure(const <CaptureIssue>[
@@ -147,6 +176,8 @@ class DimpleEngine {
       ),
       quality: 82,
     );
+    final thumbMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
     final diagnostic = _buildDiagnostic(
       displayCrop,
       rectified,
@@ -154,7 +185,15 @@ class DimpleEngine {
       detection,
       channel,
     );
+    final diagMs = total.elapsedMilliseconds - mark;
     if (kKeyDiagnostics) {
+      debugPrint(
+        '[KeyPerf] dimple decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
+        'rectify=${rectifyMs}ms circles=${circlesMs}ms '
+        'channel=${channelMs}ms thumb=${thumbMs}ms diag=${diagMs}ms '
+        'total=${total.elapsedMilliseconds}ms '
+        'thumbnailBytes=${thumbnail.length} diagnosticBytes=${diagnostic.length}',
+      );
       // In the worker isolate DebugLog.current is null, but debugPrint is
       // forwarded to the main isolate where the persistent log is installed.
       debugPrint(
@@ -215,27 +254,94 @@ class DimpleEngine {
       regionWidth = side;
       regionHeight = side;
     }
-    // Crop at full resolution and area-average down to the working size.
-    // Nearest-neighbour subsampling from a 12 MP photo lost small dimples to
-    // aliasing.
-    final x0 = left.round().clamp(0, source.width - 2);
-    final y0 = top.round().clamp(0, source.height - 2);
-    final x1 = (left + regionWidth).round().clamp(x0 + 2, source.width);
-    final y1 = (top + regionHeight).round().clamp(y0 + 2, source.height);
-    final cropped = img.copyCrop(
-      source,
-      x: x0,
-      y: y0,
-      width: x1 - x0,
-      height: y1 - y0,
-    );
-    return img.copyResize(
-      cropped,
+    // Resample the region straight from the decoded RGB bytes: area-average
+    // when downscaling (nearest-neighbour from a 12 MP photo lost small
+    // dimples to aliasing), bilinear when the region is already small. This
+    // avoids materialising a full-resolution crop and the generic resize pass.
+    final sw = source.width;
+    final sh = source.height;
+    final x0 = left.round().clamp(0, sw - 2);
+    final y0 = top.round().clamp(0, sh - 2);
+    final x1 = (left + regionWidth).round().clamp(x0 + 2, sw);
+    final y1 = (top + regionHeight).round().clamp(y0 + 2, sh);
+    final cropWidth = x1 - x0;
+    final cropHeight = y1 - y0;
+    final bytes = source.getBytes(order: img.ChannelOrder.rgb);
+    final out = Uint8List(size * size * 3);
+    var write = 0;
+    if (cropWidth > size) {
+      final stepX = cropWidth / size;
+      final stepY = cropHeight / size;
+      for (var y = 0; y < size; y++) {
+        var sy0 = (y0 + y * stepY).floor();
+        var sy1 = (y0 + (y + 1) * stepY).ceil();
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        if (sy0 < 0) sy0 = 0;
+        if (sy1 > sh) sy1 = sh;
+        if (sy1 <= sy0) sy0 = math.max(0, sy1 - 1);
+        for (var x = 0; x < size; x++) {
+          var sx0 = (x0 + x * stepX).floor();
+          var sx1 = (x0 + (x + 1) * stepX).ceil();
+          if (sx1 <= sx0) sx1 = sx0 + 1;
+          if (sx0 < 0) sx0 = 0;
+          if (sx1 > sw) sx1 = sw;
+          if (sx1 <= sx0) sx0 = math.max(0, sx1 - 1);
+          var r = 0;
+          var g = 0;
+          var b = 0;
+          var count = 0;
+          for (var sy = sy0; sy < sy1; sy++) {
+            var i = (sy * sw + sx0) * 3;
+            for (var sx = sx0; sx < sx1; sx++) {
+              r += bytes[i];
+              g += bytes[i + 1];
+              b += bytes[i + 2];
+              i += 3;
+              count++;
+            }
+          }
+          out[write++] = (r / count).round();
+          out[write++] = (g / count).round();
+          out[write++] = (b / count).round();
+        }
+      }
+    } else {
+      final stepX = cropWidth / size;
+      final stepY = cropHeight / size;
+      for (var y = 0; y < size; y++) {
+        final fy = (y0 + (y + 0.5) * stepY - 0.5).clamp(
+          y0.toDouble(),
+          (y1 - 1).toDouble(),
+        );
+        final iy0 = fy.floor();
+        final iy1 = math.min(iy0 + 1, y1 - 1);
+        final ty = fy - iy0;
+        for (var x = 0; x < size; x++) {
+          final fx = (x0 + (x + 0.5) * stepX - 0.5).clamp(
+            x0.toDouble(),
+            (x1 - 1).toDouble(),
+          );
+          final ix0 = fx.floor();
+          final ix1 = math.min(ix0 + 1, x1 - 1);
+          final tx = fx - ix0;
+          for (var c = 0; c < 3; c++) {
+            final p00 = bytes[(iy0 * sw + ix0) * 3 + c];
+            final p10 = bytes[(iy0 * sw + ix1) * 3 + c];
+            final p01 = bytes[(iy1 * sw + ix0) * 3 + c];
+            final p11 = bytes[(iy1 * sw + ix1) * 3 + c];
+            final top = p00 + (p10 - p00) * tx;
+            final bottom = p01 + (p11 - p01) * tx;
+            out[write++] = (top + (bottom - top) * ty).round().clamp(0, 255);
+          }
+        }
+      }
+    }
+    return img.Image.fromBytes(
       width: size,
       height: size,
-      interpolation: cropped.width > size
-          ? img.Interpolation.average
-          : img.Interpolation.linear,
+      bytes: out.buffer,
+      bytesOffset: out.offsetInBytes,
+      order: img.ChannelOrder.rgb,
     );
   }
 

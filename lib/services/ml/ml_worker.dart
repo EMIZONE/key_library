@@ -14,9 +14,44 @@ import 'pipeline_config.dart';
 import 'teeth_profile_extractor.dart';
 import 'worker_protocol.dart';
 
+class _CachedWorkerImage {
+  const _CachedWorkerImage({
+    required this.width,
+    required this.height,
+    required this.rgb,
+    required this.mask,
+    required this.spineSide,
+  });
+
+  final int width;
+  final int height;
+  final Uint8List rgb;
+  final Uint8List mask;
+  final KeySpineSide spineSide;
+}
+
+/// Reads a byte buffer sent either zero-copy ([TransferableTypedData]) or as
+/// a plain typed list.
+Uint8List _workerBytes(Object? value) {
+  if (value is TransferableTypedData) {
+    return value.materialize().asUint8List();
+  }
+  if (value is Uint8List) return value;
+  return Uint8List.fromList(normalizeByteList(value));
+}
+
+/// Sends a byte buffer to the main isolate without copying it again.
+Object _workerTransfer(Uint8List bytes) =>
+    TransferableTypedData.fromList(<Uint8List>[bytes]);
+
 void keyMlWorkerMain(List<Object?> args) {
   final mainSendPort = args[0] as SendPort;
   final workerPort = ReceivePort();
+  // Last preprocessed images, keyed by the token handed to the main isolate.
+  // The descriptor extractor reuses them instead of receiving rgb and mask
+  // again (and without re-running the channel analysis).
+  final cachedImages = <int, _CachedWorkerImage>{};
+  var nextCacheToken = 1;
 
   // Forward worker diagnostics to the main isolate so they pass through the
   // same debug printer (logcat plus the persistent rotating debug log).
@@ -65,22 +100,38 @@ void keyMlWorkerMain(List<Object?> args) {
         return;
       }
       if (type == 'preprocess') {
-        final bytes = Uint8List.fromList(normalizeByteList(payload['jpeg']));
+        final bytes = _workerBytes(payload['jpeg']);
         final region = CaptureRegion.fromJson(payload['region']);
         final outcome = const KeyImagePreprocessor().processBytes(
           bytes,
           region: region,
         );
         if (outcome is PreprocessSuccess) {
+          final token = nextCacheToken++;
+          cachedImages[token] = _CachedWorkerImage(
+            width: outcome.image.width,
+            height: outcome.image.height,
+            rgb: outcome.image.rgb,
+            mask: outcome.image.mask,
+            spineSide: outcome.image.spineSide,
+          );
+          while (cachedImages.length > 2) {
+            cachedImages.remove(cachedImages.keys.first);
+          }
           sendOk(<String, Object?>{
             'success': true,
             'width': outcome.image.width,
             'height': outcome.image.height,
-            'rgb': outcome.image.rgb,
-            'mask': outcome.image.mask,
-            'thumbnailJpeg': outcome.thumbnailJpeg ?? Uint8List(0),
-            'diagnosticJpeg': outcome.diagnosticJpeg ?? Uint8List(0),
+            'rgb': _workerTransfer(outcome.image.rgb),
+            'mask': _workerTransfer(outcome.image.mask),
+            'thumbnailJpeg': _workerTransfer(
+              outcome.thumbnailJpeg ?? Uint8List(0),
+            ),
+            'diagnosticJpeg': _workerTransfer(
+              outcome.diagnosticJpeg ?? Uint8List(0),
+            ),
             'spineSide': outcome.image.spineSide.name,
+            'token': token,
           });
         } else if (outcome is PreprocessFailure) {
           sendOk(<String, Object?>{
@@ -95,18 +146,36 @@ void keyMlWorkerMain(List<Object?> args) {
         return;
       }
       if (type == 'preprocessDimple') {
-        final bytes = Uint8List.fromList(normalizeByteList(payload['jpeg']));
+        final bytes = _workerBytes(payload['jpeg']);
         final region = CaptureRegion.fromJson(payload['region']);
         final outcome = const DimpleEngine().processJpeg(bytes, region: region);
         if (outcome.success) {
+          final rgb = outcome.rgb!;
+          final mask = outcome.mask!;
+          final token = nextCacheToken++;
+          cachedImages[token] = _CachedWorkerImage(
+            width: PipelineContract.dimpleFaceSize,
+            height: PipelineContract.dimpleFaceSize,
+            rgb: rgb,
+            mask: mask,
+            spineSide: KeySpineSide.none,
+          );
+          while (cachedImages.length > 2) {
+            cachedImages.remove(cachedImages.keys.first);
+          }
           sendOk(<String, Object?>{
             'success': true,
             'width': PipelineContract.dimpleFaceSize,
             'height': PipelineContract.dimpleFaceSize,
-            'rgb': outcome.rgb!,
-            'mask': outcome.mask!,
-            'thumbnailJpeg': outcome.thumbnailJpeg ?? Uint8List(0),
-            'diagnosticJpeg': outcome.diagnosticJpeg ?? Uint8List(0),
+            'rgb': _workerTransfer(rgb),
+            'mask': _workerTransfer(mask),
+            'thumbnailJpeg': _workerTransfer(
+              outcome.thumbnailJpeg ?? Uint8List(0),
+            ),
+            'diagnosticJpeg': _workerTransfer(
+              outcome.diagnosticJpeg ?? Uint8List(0),
+            ),
+            'token': token,
           });
         } else {
           sendOk(<String, Object?>{
@@ -119,10 +188,23 @@ void keyMlWorkerMain(List<Object?> args) {
         return;
       }
       if (type == 'embedDimple') {
-        final width = payload['width'] as int? ?? 0;
-        final height = payload['height'] as int? ?? 0;
-        final rgb = normalizeByteList(payload['rgb']);
-        final mask = normalizeByteList(payload['mask']);
+        final token = payload['token'];
+        final cached = token is int ? cachedImages[token] : null;
+        final int width;
+        final int height;
+        final Uint8List rgb;
+        final Uint8List mask;
+        if (cached != null) {
+          width = cached.width;
+          height = cached.height;
+          rgb = cached.rgb;
+          mask = cached.mask;
+        } else {
+          width = payload['width'] as int? ?? 0;
+          height = payload['height'] as int? ?? 0;
+          rgb = _workerBytes(payload['rgb']);
+          mask = _workerBytes(payload['mask']);
+        }
         const faceSize = PipelineContract.dimpleFaceSize;
         if (width != faceSize ||
             height != faceSize ||
@@ -134,10 +216,7 @@ void keyMlWorkerMain(List<Object?> args) {
           );
           return;
         }
-        final vector = DimpleEngine.descriptorFromFace(
-          Uint8List.fromList(rgb),
-          Uint8List.fromList(mask),
-        );
+        final vector = DimpleEngine.descriptorFromFace(rgb, mask);
         if (vector == null) {
           sendError(
             'degenerateEmbedding',
@@ -149,10 +228,34 @@ void keyMlWorkerMain(List<Object?> args) {
         return;
       }
       if (type == 'embed') {
-        final width = payload['width'] as int? ?? 0;
-        final height = payload['height'] as int? ?? 0;
-        final rgb = normalizeByteList(payload['rgb']);
-        final mask = normalizeByteList(payload['mask']);
+        final token = payload['token'];
+        final cached = token is int ? cachedImages[token] : null;
+        final int width;
+        final int height;
+        final Uint8List rgb;
+        final Uint8List mask;
+        final KeySpineSide spineSide;
+        if (cached != null) {
+          width = cached.width;
+          height = cached.height;
+          rgb = cached.rgb;
+          mask = cached.mask;
+          spineSide = cached.spineSide;
+        } else {
+          width = payload['width'] as int? ?? 0;
+          height = payload['height'] as int? ?? 0;
+          rgb = _workerBytes(payload['rgb']);
+          mask = _workerBytes(payload['mask']);
+          KeySpineSide parsedSpine;
+          try {
+            parsedSpine = KeySpineSide.values.byName(
+              payload['spineSide'] as String? ?? KeySpineSide.none.name,
+            );
+          } on ArgumentError {
+            parsedSpine = KeySpineSide.none;
+          }
+          spineSide = parsedSpine;
+        }
         final bladeSize = PipelineContract.bladeInputSize;
         if (width != bladeSize ||
             height != bladeSize ||
@@ -164,19 +267,11 @@ void keyMlWorkerMain(List<Object?> args) {
           );
           return;
         }
-        KeySpineSide spineSide;
-        try {
-          spineSide = KeySpineSide.values.byName(
-            payload['spineSide'] as String? ?? KeySpineSide.none.name,
-          );
-        } on ArgumentError {
-          spineSide = KeySpineSide.none;
-        }
         final image = ProcessedKeyImage(
           width: width,
           height: height,
-          rgb: Uint8List.fromList(rgb),
-          mask: Uint8List.fromList(mask),
+          rgb: rgb,
+          mask: mask,
           spineSide: spineSide,
         );
         final List<double> profile;

@@ -413,6 +413,52 @@ void main() {
     },
   );
 
+  test('channel descriptor ignores the blade head and tip ends', () {
+    final face = _keyFace(dimples: _keyAPattern, seed: 2);
+    final edited = Uint8List.fromList(face.rgb);
+    // Repaint the head (first rows) and the tip end; both lie inside the
+    // trimmed rows of the descriptor grid.
+    for (var y = 0; y < 24; y++) {
+      for (var x = 130; x < 254; x++) {
+        final i = (y * _size + x) * 3;
+        edited[i] = 225;
+        edited[i + 1] = 225;
+        edited[i + 2] = 225;
+      }
+    }
+    for (var y = _size - 28; y < _size; y++) {
+      for (var x = 130; x < 254; x++) {
+        final i = (y * _size + x) * 3;
+        edited[i] = 48;
+        edited[i + 1] = 48;
+        edited[i + 2] = 48;
+      }
+    }
+    final original = DimpleEngine.descriptorFromFace(face.rgb, face.mask)!;
+    final changed = DimpleEngine.descriptorFromFace(edited, face.mask)!;
+    const columns = DimpleChannelDescriptor.columns;
+    const rows = DimpleChannelDescriptor.rows;
+    final trimRows = (rows * DimpleChannelDescriptor.verticalTrimFraction)
+        .round();
+    expect(trimRows, greaterThan(0));
+    var middleEnergy = 0.0;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < columns; c++) {
+        final value = original[r * columns + c];
+        if (r < trimRows || r >= rows - trimRows) {
+          expect(value, 0.0, reason: 'row $r column $c must be trimmed');
+        } else {
+          middleEnergy += value * value;
+        }
+      }
+    }
+    expect(middleEnergy, closeTo(1.0, 1e-9));
+    final similarity = const DimpleComparator()
+        .compare(original, changed)
+        .similarity;
+    expect(similarity, greaterThan(0.95));
+  });
+
   test('uses the centred fallback band on a featureless blade', () {
     final rgb = Uint8List(_size * _size * 3);
     final mask = Uint8List(_size * _size);

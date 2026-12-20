@@ -36,7 +36,9 @@ class IdentifyController extends ChangeNotifier {
     final requestId = ++_requestId;
     notifyListeners();
     try {
+      final identifyWatch = Stopwatch()..start();
       final result = await _identifyKey.execute(embedding);
+      final identifyMs = identifyWatch.elapsedMilliseconds;
       if (_disposed || requestId != _requestId) return null;
       _result = result;
       _busy = false;
@@ -66,7 +68,8 @@ class IdentifyController extends ChangeNotifier {
             .join(',');
         final thresholds = _identifyKey.policy.thresholds;
         debugPrint(
-          '[KeyMatch] candidates=${result.candidates.length} top=$top '
+          '[KeyMatch] identifyMs=$identifyMs '
+          'candidates=${result.candidates.length} top=$top '
           'second=$second margin=$margin status=${result.status.name} '
           'ambiguous=${result.isAmbiguous} '
           'threshold=${thresholds?.minTopScore} '
