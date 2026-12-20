@@ -105,11 +105,9 @@ Toda la configuración en `lib/services/ml/pipeline_config.dart` y el cableado e
 
 ### Diagnóstico y evaluación
 
-- Logs `[Key...]` (`DebugLog`): en debug siempre; en release solo si se activa el interruptor oculto (7 toques en la versión dentro de Ajustes, crea `.key_library_diagnostics_enabled`). Archivo `key_library_debug.log` (512 KB, rota a `.1`) en el directorio de bases de datos. Prefijos: `[KeyCapture]`, `[KeyMatch]`, `[KeyOverlay]`, `[KeyPerf]`, `[KeyGeometry]`, `[KeyProfile]`, `[KeyDimple]`, etc.
-- La app release **no** permite leer sus datos por `adb` (`run-as` falla, logcat no muestra prints). Para analizar datos del teléfono: **Ajustes -> Copia de seguridad -> Exportar** y copiar el `.klbak` (gzip JSON con catálogo, fotos de referencia con `thumbnail_jpeg`/`diagnostic_jpeg`, e historial de escaneos con sus diagnósticos y similitudes).
-- Las imágenes de diagnóstico de puntos tienen 3 paneles: recorte, cara enderezada con líneas de banda cian y círculos verdes, y franja CLAHE (la “foto larga en blanco y negro” del canal).
+Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico está en **“Debugging: cómo leer toda la información”** más abajo.
+
 - `samples/puntos/<llave>/*.jpg` para `tool/dimple_eval.dart`. `samples/` está en `.gitignore`.
-- En `%LOCALAPPDATA%\Temp\opencode\keylib_diag` hay copias de BD/logs/imágenes de sesiones de análisis previas y `sqlite_lite.cs` (helper C# para consultar SQLite desde PowerShell con `Add-Type` usando `build\native_assets\windows\sqlite3.dll`). Es temporal; no asumir que siga ahí.
 
 ## Requisitos de producto (invariantes)
 
@@ -133,15 +131,141 @@ Toda la configuración en `lib/services/ml/pipeline_config.dart` y el cableado e
 
 ## Estado y pendientes
 
-- Publicado hasta **v0.28.2+34** (`main` en `ebfc320` como último commit de docs; el tag `v0.28.2` apunta al commit de release). `flutter analyze` limpio; 188 pruebas en verde.
+- Publicado hasta **v0.28.2+34** (el tag `v0.28.2` apunta al commit de release; después solo hay commits de documentación/guía en `main`). `flutter analyze` limpio; 188 pruebas en verde.
 - **Reconocimiento de puntos:** mejoró con v4 pero falta calibrar con fotos reales. No hay fotos originales en `samples/puntos/`; solo una llave de puntos real (“puntos 13”) inscrita. Plan acordado para el siguiente salto (v5): anclar la franja en la **línea profunda** del canal, subir resolución lateral (rejilla 24×48, franja 96×256, dimensiones 1152), marcar el ancla en el diagnóstico, registrar puntajes de líneas en `[KeyDimple]` y recalibrar con `tool/dimple_eval.dart`.
 - **Play Store:** bloqueado. `android/app/build.gradle.kts` aún firma release con la clave **debug**. Faltan keystore de subida + `key.properties`, icono adaptativo/splash, política de privacidad, formulario Data Safety, capturas/feature graphic/textos, AAB firmado y prueba cerrada (12 testers/14 días si la cuenta es nueva).
 - Opcional: crear GitHub Releases por tag con `gh` adjuntando APK/AAB.
 - No hay README ni CHANGELOG en la raíz; `docs/PUBLISHING.md` documenta publicación.
 
-## Al analizar resultados de reconocimiento
+## Debugging: cómo leer toda la información
 
-1. Buscar en los diagnósticos/logs `[KeyMatch]` (teeth: `top`, `second`, `margin`, `status`, `threshold`, `alignShift`, `alignScale`, `flip`, `alignAtLimit`) y `[KeyDimple]` (banda, líneas, energía).
-2. Un `status=noConfidentMatch` con `top >= 0.60` y margen bajo indica ambigüedad entre llaves parecidas; `top < 0.60` indica problema de captura/recorte/alineación.
-3. Los vectores guardados en `key_reference_samples` están en float32 little-endian (768 o los que correspondan); útil para recalcular similitudes entre referencias.
-4. No inventar calibraciones sin datos: si no hay fotos reales suficientes, decirlo y pedir `.klbak` o fotos en `samples/puntos/`.
+Objetivo: pasar de “la app falló” a la causa concreta en pocos minutos. Casi todo lo necesario ya queda guardado; solo hay que saber dónde.
+
+### 1. Fuentes de información
+
+| Fuente | Dónde vive | Para qué sirve |
+| --- | --- | --- |
+| Log de texto `[Key...]` | `key_library_debug.log` (+ `.1` rotado) en el directorio de bases de datos de la app | Traza paso a paso de captura, segmentación, geometría, matching e inscripción (solo build **debug**; ver aviso abajo) |
+| Imágenes de diagnóstico | Columnas `diagnostic_jpeg` y `thumbnail_jpeg` de `key_reference_photos` y `scan_history`; en la app, pestaña **Detección** | Ver qué recortó, enderezó y detectó la app en cada toma |
+| Base SQLite | `databases/key_library.sqlite` (schema v7) | Perfiles, vectores, referencias, fotos e historial de escaneos |
+| Copia `.klbak` | **Ajustes -> Copia de seguridad -> Exportar** | Única vía para sacar datos reales de un build **release** |
+| Overlays en vivo | Pantalla de cámara y hoja de resultados | Confirmar en el momento qué está viendo la app |
+
+**Aviso importante sobre los logs:** `DebugLog` (`lib/services/debug_log.dart`) intercepta `debugPrint` y guarda en archivo las líneas que empiezan por `[Key`, con sello UTC ISO-8601. En debug se instala siempre. En release, el interruptor oculto (7 toques en la entrada de versión dentro de Ajustes; crea `.key_library_diagnostics_enabled`) instala el sink, pero **casi todos los `debugPrint` del código están dentro de `if (kDebugMode)`**, así que en release no se escribe texto útil. Para logs de texto: build debug. Para datos de release: `.klbak` + imágenes de diagnóstico. (Mejora pendiente si se quiere diagnóstico persistente en release: hacer que el gating de logs dependa también del marcador de diagnóstico, no solo de `kDebugMode`.)
+
+### 2. Obtener los datos del teléfono
+
+**Release (el S24 ahora mismo):** `run-as` falla (`package not debuggable`) y logcat no muestra prints de Flutter. Hay que exportar desde la app:
+
+1. En la app: **Ajustes -> Copia de seguridad -> Exportar**, elegir carpeta (p. ej. Descargas).
+2. En la PC: `adb -s RFCY204GERB pull /sdcard/Download/<archivo>.klbak`. También sirve pasar el archivo por USB o nube.
+
+**Build debug** (firma distinta a release: no se instala encima sin desinstalar; la desinstalación borra los datos de la app, exporta antes `.klbak` si hacen falta):
+
+```powershell
+flutter run -d RFCY204GERB                         # logs [Key...] en consola
+adb -s RFCY204GERB logcat -v time -s flutter       # o por logcat
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb -s RFCY204GERB shell am force-stop com.keylibrary.offline_key_identifier
+& $adb -s RFCY204GERB shell "run-as com.keylibrary.offline_key_identifier ls -la databases"
+& $adb -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library_debug.log > key_library_debug.log
+& $adb -s RFCY204GERB exec-out run-as com.keylibrary.offline_key_identifier cat databases/key_library.sqlite > key_library.sqlite
+```
+
+Si faltan escrituras recientes, copiar también `key_library.sqlite-wal` y `key_library.sqlite-shm` (mismo comando con `cat`).
+
+### 3. Formato del `.klbak`
+
+Gzip de un JSON con `format: "key-library-backup"`, `version: 1`, `exportedAtMs` y estas claves (excluye ajustes, PIN, tema e idioma):
+
+- `profiles`: `id`, `keywayCode`, `manufacturer`, `notes`, `colorValue`, `keyType` (`teeth` | `dimple`), `createdAtMs`, `updatedAtMs`.
+- `keyrings` y `memberships`: `{ "<keyringId>": [profileIds...] }`.
+- `embeddings`: por `profileId` + `pipelineId`: `dimensions`, `sampleCount`, `vector` (base64 de float32 little-endian).
+- `samples`: por `profileId` + `pipelineId` + `sampleIndex`: `dimensions`, `vector` (base64 float32 LE), `createdAtMs`.
+- `photos`: por `profileId` + `pipelineId` + `sampleIndex`: `thumbnailJpeg` (base64 JPEG), `diagnosticJpeg` (base64 JPEG o `null`), `createdAtMs`.
+- `history`: `createdAtMs`, `kind`, `profileId`, `keywayCode`, `resultLabel`, `similarity`, `pipelineId`, `thumbnailJpeg`, `diagnosticJpeg`.
+
+Para inspeccionarlo: descomprimir gzip + `ConvertFrom-Json` en PowerShell, o un script Dart con `dart:io` (`gzip.decode`) y `dart:convert`; para volcar las imágenes, `[Convert]::FromBase64String(...)` y escribirlas a disco. En PowerShell, `System.IO.Compression.GZipStream` sirve para leer el `.klbak` sin herramientas extra.
+
+### 4. Base SQLite y helper para consultarla
+
+Tablas relevantes (schema v7; los vectores son float32 little-endian, no asumir que estén normalizados):
+
+- `key_profiles`: catálogo (`key_type` = `teeth` | `dimple`).
+- `profile_embeddings`: centroide por `profile_id` + `pipeline_id`; solo puntúa el pipeline activo del tipo de llave.
+- `key_reference_samples`: vector de cada referencia (`sample_index` 0..N-1).
+- `key_reference_photos`: `thumbnail_jpeg` / `diagnostic_jpeg` de cada referencia.
+- `scan_history`: escaneos de los últimos 7 días: `result_label`, `similarity`, `pipeline_id`, `thumbnail_jpeg`, `diagnostic_jpeg`. El `result_label` puede estar en inglés o español según la versión/idioma con que se guardó; la UI lo localiza al mostrar.
+- `keyrings`, `keyring_members`, `app_settings` (`theme_mode`, `lock_enabled`, `biometric_enabled`, etc.).
+
+No hay Python en la PC. Para consultar SQLite desde PowerShell, en `%LOCALAPPDATA%\Temp\opencode\keylib_diag\sqlite_lite.cs` hay un helper C# (`SqliteLite`) que usa `build\native_assets\windows\sqlite3.dll` (regenerar ese DLL con un build de Windows si no existe). Esa carpeta es temporal: si el helper ya no está, se puede volcar primero el `.klbak` a JSON, que es más simple y no necesita SQLite. Uso típico (trabajar siempre sobre una **copia** de la BD, nunca sobre la original):
+
+```powershell
+Add-Type -TypeDefinition (Get-Content "$env:LOCALAPPDATA\Temp\opencode\keylib_diag\sqlite_lite.cs" -Raw) -Language CSharp
+[SqliteLite]::Open("$PWD\key_library.sqlite")
+[SqliteLite]::Query("select id, datetime(created_at_ms/1000,'unixepoch','localtime'), result_label, round(similarity,3), pipeline_id, profile_id from scan_history order by id", 0) | ForEach-Object { $_ -join ' | ' }
+# Extraer diagnósticos: Blob(sql, fila, columna) devuelve los bytes. Query muestra los BLOB como "<BLOB n>".
+$rows = [SqliteLite]::Query("select id from scan_history order by id", 0)
+for ($i = 0; $i -lt $rows.Count; $i++) {
+  $b = [SqliteLite]::Blob("select diagnostic_jpeg from scan_history order by id", $i, 0)
+  if ($b) { [System.IO.File]::WriteAllBytes("$PWD\diag\scan$($rows[$i][0]).jpg", $b) }
+}
+```
+
+Notas del helper: `Query(sql, maxRows)` (0 = todas las filas), `Cols(sql)`, `Blob(sql, fila, columna)` (fila 0-based); no llamar a `Close()` (el DLL exporta `sqlite3_close_v2`, no `sqlite3_close`).
+
+### 5. Catálogo de logs `[Key...]`
+
+Formato: `<timestamp UTC> [KeyXxx] campo=valor ...`. Valores como `null` en Dart aparecen literalmente.
+
+- `[KeyCapture]` — ciclo de cámara y captura: `camera initialized: permission=...`, `shot N (trigger) start`, `shot N preprocess accepted image=384x384 foreground=... preprocessMs=...`, `shot N descriptor extracted dimensions=768 embedMs=...`, descartes por `stale request`, `onCaptured callback failed: <error>`, `setActive false`, `suspend pausing camera`. Si una toma no llega a `preprocess accepted`, el problema es de encuadre/calidad/segmentación; si llega a `descriptor extracted` pero no se guarda, mirar `[KeyEnroll] save rejected`.
+- `[KeyPerf]` — tiempos en ms (`decode`, `crop`, `seg`, `geometry`, `rectify`, `thumb`, `overlay`, `total`) y tamaños (`thumbnailBytes`, `diagnosticBytes`); `failed=<issue>` cuando el preprocesado se rechaza (`decodeFailed`, `blurred`, etc.). `total` de varios cientos de ms es normal; cifras de >1 s o `overlay` alto explican calor/lentitud.
+- `[KeySeg]` — segmentación de dientes: `clusters`, `toneGain`, `shadowRatio`, `components`, `selectedArea`, `areaFraction`, `elongation`, `touchesBoundary`, `bounds=(x,y)-(x,y)`. `rejected mask quality` si `areaFraction > 0.22` o `elongation < 1.75`: la máscara incluyó fondo o el objeto no parece llave.
+- `[KeyGeometry]` — `roughFrame window center angleDeg clipped=false` (postura inicial); `clipped=true tipNearBoundaryOrWindowOutsideGuide frameWindow=...` -> la llave toca el borde del encuadre (`keyClipped`); `diagnosticOnly=true spine=... fallback=... score=... inlier=... rms=... applied=false` es solo informativo (no cambia el descriptor); `shoulder=.../... spine=... tip=...` (anclas del perfil de dientes).
+- `[KeyProfile]` — descriptor de dientes: `columns=384 len=768 smoothing=0 topMax=... topRms=... bottomMax=... bottomRms=...`. Un `topRms`/`bottomRms` muy bajo sugiere hoja sin dientes visibles o desenfocada.
+- `[KeyMatch]` — resultado de una identificación en dientes (en la app es la línea más importante):
+  - `status=matched|noConfidentMatch|emptyCatalog|reEnrollmentRequired`; `matched` exige `top >= threshold` y (`margin >= minMargin` o un solo candidato). `emptyCatalog`: catálogo vacío; `reEnrollmentRequired`: no hay vectores del pipeline activo (p. ej. tras subir de versión el pipeline).
+  - `candidates`, `top`, `second`, `margin` (`top - second`), `threshold`, `minMargin`, `ambiguous` (`true` si `top >= threshold` pero el margen no alcanza).
+  - `ranked=[profileId:score,...]` (top 5), `topProfileId`, `secondProfileId`.
+  - `topRefScores=[...]` similitud de cada referencia de la mejor llave; `topRefIndex` (0-based), `topRefScore`, `centroidScore`.
+  - `teethRaw` (similitud cruda de banda central, antes de `strictSimilarity`), `globalRaw` (coseno del perfil completo en la alineación elegida).
+  - `alignShift`, `alignScale`, `flip`, `reversed`, `alignAtLimit`. `alignAtLimit=true`: la mejor alineación cae en el borde de la rejilla de búsqueda y podría haber una mejor fuera; `flip=true`: cara girada; `reversed=true`: punta invertida.
+  - Equivalencia con la UI: `matched` -> “Mejor coincidencia”; `noConfidentMatch` con `ambiguous=true` -> “Coincidencias posibles”; resto -> “Sugerencias ordenadas”.
+- `[KeyOverlay]` — overlay de dientes al mostrar resultados: `ref=1..N` (1-based), `similarity`, `shift`, `scale`, `flipped`, `reversed`, `alignScanToReference`, `displaySmoothed=true`. Solo visual, no decide el resultado.
+- `[KeyEnroll]` — inscripción:
+  - `candidate accepted: centroidSimilarity=... best=... agreeing=N/M threshold=... duplicate=... samples=... forced=false align...` (la toma se aceptó).
+  - `candidate rejected: issue=... agreeing=N/M threshold=... samplesKept=...` (no coincidió con las anteriores; se conservan las aceptadas).
+  - `candidate force-accepted by user ...` (override “Keep shot”).
+  - `reference health: samples=... minPair=... meanPair=... worstPair=i-j lowPairs=k/N` (calidad interna de las referencias).
+  - `candidate accepted: first reference` (primera toma).
+  - `save rejected: forceSave=...` / `save accepted: forceSave=...` al persistir. Un `save rejected` tras capturas aceptadas no debe borrarlas.
+- `[KeyDimple]` — pipeline de puntos:
+  - Éxito: `points=N faceAspect=... widthPx=... band=<izq>-<der> bandFromLines=<bool> edge=... positions=u,v:radio|...`. `band` son fracciones 0–1 del ancho de la cara; `bandFromLines=false` significa que no encontró dos guías fiables y usó la banda central de respaldo (señal típica de banda inestable); `edge` es la energía media de gradiente (si es muy baja el canal no tiene relieve); `positions` son los círculos detectados en coordenadas normalizadas `u` (a lo ancho), `v` (a lo largo) y radio fraccional, solo diagnóstico.
+  - Fallos: `segmentation failed: no blade` (`keyNotFound`), `rectification failed`, `rectify: shaft widths empty`, `rectify: invalid shaftWidth=...`, `rectify: low mask coverage X/Y`, `channel analysis failed`. Sin círculos -> issue `noDimples` (no llega a log).
+
+### 6. Guía rápida: síntoma -> qué mirar
+
+| Síntoma | Primer sitio a mirar | Causa probable |
+| --- | --- | --- |
+| “Sugerencias ordenadas” con `top` muy bajo en dientes | `[KeyMatch]` `top`, `alignAtLimit`, `[KeySeg]`/`[KeyGeometry]` y la imagen de Detección | Recorte/encuadre malo, llave cortada (`clipped`), máscara rechazada, alineación en el límite o foto ambigua; revisar la referencia del perfil |
+| “Coincidencias posibles” (`ambiguous=true`, `top >= threshold`, `margin` bajo) | `ranked`, `topProfileId`, `secondProfileId` | Dos llaves del catálogo se parecen en los dientes; distinguirlas con mejores referencias (más ángulos) o revisar si son la misma llave duplicada |
+| La llave correcta queda 2.ª con diferencia pequeña | `topRefScores` de ambas y sus imágenes de Detección | Una referencia mala de la llave correcta o una referencia muy parecida de otra llave |
+| Toma rechazada al inscribir | `[KeyEnroll] candidate rejected: issue=... agreeing=...` | La nueva toma no coincide con las ya aceptadas; repetir con ángulo/pose similar o usar “Keep shot” si es deliberado |
+| Se pierden capturas ya aceptadas al fallar el guardado | `[KeyEnroll] save rejected` y la lista de referencias | Bug: debe conservarse lo aceptado; revisar `enroll_controller.dart` |
+| Puntos: reconocimiento inestable o banda dudosa | `[KeyDimple] band=... bandFromLines=... edge=...` + panel central/izquierdo del diagnóstico | `bandFromLines=false`, franja demasiado angosta o círculos concentrados en una sola guía |
+| Puntos: “no se detectaron puntos” | Imagen de Detección y círculos | `DimpleDetector` no encontró círculos (filtro `noDimples`); no afecta al descriptor si se relaja/omite el filtro, pero hoy bloquea la captura |
+| Lentitud o calor | `[KeyPerf] total=...`, `overlay=...` | Resolución de hoja/overlay; recortar trabajo en el isolate, no en la UI |
+| “Pide re-inscripción” tras actualizar | `pipeline_id` en `profile_embeddings` vs `PipelineContract` | Cambió la versión del pipeline; es esperado: re-inscribir la llave |
+
+### 7. Imágenes de diagnóstico: cómo leerlas
+
+- **Dientes:** overlay con la máscara, la ventana de hoja y los puntos de borde; sirve para ver si la hoja está completa, centrada y con dientes nítidos.
+- **Puntos (768×512):** panel izquierdo = recorte guiado; centro = cara enderezada 512×512 con dos líneas cian (banda detectada) y círculos verdes (puntos); derecho = tira CLAHE 64×256 ampliada ×2 a gris (la “foto larga en blanco y negro” del canal profundo, que es lo que compara v4). Si las líneas cian no abrazan el canal entre guías, o la tira se ve plana/ruidosa, el descriptor no puede distinguir bien.
+- Se pueden ver sin PC en el perfil de la llave (referencia -> “Detección”) y en el historial de escaneos (“Detección”), o extraer de la BD/`.klbak` como se explicó arriba.
+
+### 8. Evaluación offline y reglas de análisis
+
+- `tool/dimple_eval.dart`: colocar fotos originales en `samples/puntos/<llave>/*.jpg` y ejecutar `flutter test tool/dimple_eval.dart --reporter expanded`; imprime similitudes por pares, separación misma-llave vs distinta-llave y una calibración sugerida. Los thumbnails de 384 px de la app no sirven para calibrar; hacen falta fotos originales.
+- Para recalcular similitudes entre referencias: leer `vector` de `key_reference_samples`/`profile_embeddings` como float32 LE y aplicar el comparador correspondiente (`ProfileComparator` de dientes o `DimpleComparator`), no un coseno plano para dientes.
+- No inventar calibraciones sin datos: si no hay fotos reales suficientes, decirlo y pedir `.klbak` o fotos en `samples/puntos/`.
+- Al informar de un problema, citar la línea `[Key...]` concreta o la métrica (p. ej. `top=0.531`, `bandFromLines=false`) y la toma (perfil/scan id) para que sea reproducible.
