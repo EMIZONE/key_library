@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "status": "exported",
+  "pipelineId": "key-blade-geometry-v2.p1",
+  "preprocessingVersion": "adaptive-blade-geometry-v2",
+  "modelAsset": "assets/models/key_embedding_v1.tflite",
+  "weights": "MobileNetV3-Small (ImageNet-1k), classifier head removed, global average pooling retained",
+  "provenance": "MobileNetV3-Small weights='imagenet' from Keras Applications 3.16.0, exported with TensorFlow 2.22.0 as float32 without quantization. Inputs are raw RGB 0-255; preprocessing rescaling is included in the model.",
+  "exportCommand": "python export_key_embedding.py --weights mobilenet_v3_small --input-range 0-255 --output assets/models/key_embedding_v1.tflite --manifest assets/models/key_embedding_v1.json",
+  "assetSha256": "99d997f057679125250c9511b7060254425d26e30b390d3e6ff34f04bbc508af",
+  "input": {
+    "name": "image",
+    "shape": [
+      1,
+      224,
+      224,
+      3
+    ],
+    "dtype": "float32",
+    "layout": "NHWC",
+    "colorspace": "RGB",
+    "range": [
+      0,
+      255
+    ]
+  },
+  "output": {
+    "name": "embedding",
+    "shape": [
+      1,
+      576
+    ],
+    "dtype": "float32"
+  },
+  "preprocessing": {
+    "version": "adaptive-blade-geometry-v2",
+    "analysisSize": 768,
+    "bladeInputSize": 320,
+    "guideCropFraction": 0.86,
+    "keyFrameFraction": 0.86,
+    "teethProfileColumns": 288,
+    "outputSize": 224,
+    "maskedBackgroundRgb": [
+      235,
+      235,
+      235
+    ],
+    "decode": "exif-orientation-once",
+    "rectification": "auto-blade-principal-axis-guide-region",
+    "ordering": "tip-anchored-flip-canonical-with-alignment"
+  }
+}

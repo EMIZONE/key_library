@@ -1,0 +1,1229 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:image/image.dart' as img;
+
+import '../../domain/models/capture_quality.dart';
+import '../../domain/models/capture_region.dart';
+import '../../domain/models/mat_quad.dart';
+import '../../domain/models/processed_key_image.dart';
+import '../../domain/ports/image_preprocessor.dart';
+import 'homography.dart';
+import 'image_quality_estimator.dart';
+import 'key_geometry.dart';
+import 'key_segmenter.dart';
+import 'pipeline_config.dart';
+import 'rgb_image_data.dart';
+import 'rgb_source_image.dart';
+
+/// Preprocesses a guided key photo taken on a contrasting surface.
+///
+/// The blade is located at any in-plane orientation from the key silhouette.
+/// A tip-anchored window scaled by blade shaft thickness is resampled to the
+/// model input size with neutral background and enhanced grayscale edges.
+class KeyImagePreprocessor implements ImagePreprocessor {
+  const KeyImagePreprocessor({
+    this.qualityEstimator = const ImageQualityEstimator(
+      minLaplacianVariance: 18.0,
+    ),
+    this.segmenter = const KeySegmenter(
+      insetFraction: 0.04,
+      maxKeyAreaFraction: 0.72,
+      multipleComponentRatio: 0.65,
+      maxFragmentRatio: 1.15,
+      rejectBoundaryContact: false,
+    ),
+    this.enableDiagnostics = kDebugMode,
+  });
+
+  final ImageQualityEstimator qualityEstimator;
+  final KeySegmenter segmenter;
+
+  /// Debug builds keep an annotated detection image for scan history.
+  final bool enableDiagnostics;
+
+  @override
+  Future<PreprocessOutcome> process(
+    Uint8List jpegBytes, {
+    CaptureRegion? region,
+  }) async {
+    return processBytes(jpegBytes, region: region);
+  }
+
+  PreprocessOutcome processBytes(Uint8List jpegBytes, {CaptureRegion? region}) {
+    final total = Stopwatch()..start();
+    var mark = 0;
+    final RgbSourceImage? source;
+    try {
+      source = RgbSourceImage.tryDecode(jpegBytes);
+    } on Object {
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.decodeFailed]),
+      );
+    }
+    if (source == null) {
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.decodeFailed]),
+      );
+    }
+    final decodeMs = total.elapsedMilliseconds;
+    mark = total.elapsedMilliseconds;
+
+    final crop = _cropGuideRegion(source, region);
+    final cropMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
+    final originalGuide = crop.image;
+    final tone = _estimateToneMap(originalGuide);
+    final guide = _applyToneMap(originalGuide, tone.gain, tone.offset);
+    final segmentation = segmenter.segment(guide, shadowDropScale: tone.gain);
+    final segMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
+    if (segmentation is SegmentationFailure) {
+      if (kDebugMode) {
+        debugPrint(
+          '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
+          'failed=${segmentation.issue.name}',
+        );
+      }
+      return PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[segmentation.issue]),
+      );
+    }
+    final segmented = segmentation as SegmentationSuccess;
+    if (kDebugMode) {
+      SegmentationComponent? selected;
+      for (final component in segmented.components) {
+        if (component.selected) {
+          selected = component;
+          break;
+        }
+      }
+      debugPrint(
+        '[KeySeg] clusters=${segmented.background.clusters.length} '
+        'toneGain=${tone.gain.toStringAsFixed(2)} '
+        'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
+        'components=${segmented.components.length} '
+        'selectedArea=${segmented.selectedArea} '
+        'areaFraction=${(segmented.selectedArea / (guide.width * guide.height)).toStringAsFixed(3)} '
+        'elongation=${segmented.selectedElongation.toStringAsFixed(2)} '
+        'touchesBoundary=${segmented.selectedTouchesBoundary} '
+        'bounds=(${selected?.bounds.minX},${selected?.bounds.minY})-'
+        '(${selected?.bounds.maxX},${selected?.bounds.maxY})',
+      );
+    }
+    final guideArea = guide.width * guide.height;
+    if (segmented.selectedArea > guideArea * 0.22 ||
+        segmented.selectedElongation < 1.75) {
+      if (kDebugMode) {
+        debugPrint(
+          '[KeySeg] rejected mask quality: areaFraction='
+          '${(segmented.selectedArea / guideArea).toStringAsFixed(3)} '
+          'elongation=${segmented.selectedElongation.toStringAsFixed(2)} '
+          'touchesBoundary=${segmented.selectedTouchesBoundary}',
+        );
+      }
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.ambiguousMask]),
+      );
+    }
+    if (qualityEstimator.isBlurry(originalGuide)) {
+      if (kDebugMode) {
+        debugPrint(
+          '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
+          'failed=blurred',
+        );
+      }
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.blurred]),
+      );
+    }
+
+    final frame = _findBladeFrame(guide, segmented.mask);
+    if (frame == null) {
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
+      );
+    }
+    if (frame.clipped) {
+      if (kDebugMode) {
+        debugPrint(
+          '[KeyGeometry] clipped=true tipNearBoundaryOrWindowOutsideGuide '
+          'frameWindow=${frame.windowSize.toStringAsFixed(1)}',
+        );
+      }
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.keyClipped]),
+      );
+    }
+    final geometryMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
+    if (kDebugMode) {
+      debugPrint(
+        '[KeyGeometry] roughFrame window=${frame.windowSize.toStringAsFixed(1)} '
+        'center=(${frame.centerX.toStringAsFixed(1)},'
+        '${frame.centerY.toStringAsFixed(1)}) '
+        'angleDeg=${(math.atan2(frame.tipDirY, frame.tipDirX) * 180 / math.pi).toStringAsFixed(1)} '
+        'clipped=false',
+      );
+    }
+    // Matching uses one fixed, deterministic tip-anchored geometry. Spine and
+    // perspective analysis is diagnostics-only now: it must never change the
+    // descriptor between captures of the same key.
+    if (enableDiagnostics) {
+      final diagnosticFrame = frame.expanded();
+      final spin = _analyzeSpine(
+        segmented.mask,
+        guide.width,
+        guide.height,
+        diagnosticFrame,
+      );
+      debugPrint(
+        '[KeyGeometry] diagnosticOnly=true spine=${spin.side.name} '
+        'fallback=${spin.fallback} score=${spin.fit.score.toStringAsFixed(3)} '
+        'inlier=${spin.fit.inlierFraction.toStringAsFixed(2)} '
+        'rms=${spin.fit.rmsResidual.toStringAsFixed(2)} applied=false',
+      );
+    }
+    final processed = _cropBlade(
+      source,
+      crop,
+      segmented,
+      frame,
+      null,
+      tone.gain,
+      tone.offset,
+    );
+    final rectifyMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
+    if (processed == null) {
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
+      );
+    }
+    if (processed.foregroundPixels == 0) {
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.ambiguousMask]),
+      );
+    }
+    final thumbnail = source.encodeThumbnailJpeg(maxSide: 384, quality: 65);
+    final thumbMs = total.elapsedMilliseconds - mark;
+    mark = total.elapsedMilliseconds;
+    Uint8List? diagnostic;
+    if (enableDiagnostics) {
+      diagnostic = _buildDiagnosticOverlay(crop, segmented, frame, processed);
+    }
+    final overlayMs = total.elapsedMilliseconds - mark;
+    if (kDebugMode) {
+      debugPrint(
+        '[KeyPerf] decode=${decodeMs}ms crop=${cropMs}ms seg=${segMs}ms '
+        'geometry=${geometryMs}ms rectify=${rectifyMs}ms '
+        'thumb=${thumbMs}ms overlay=${overlayMs}ms '
+        'total=${total.elapsedMilliseconds}ms '
+        'thumbnailBytes=${thumbnail?.length ?? 0} '
+        'diagnosticBytes=${diagnostic?.length ?? 0}',
+      );
+    }
+    return PreprocessSuccess(
+      processed,
+      thumbnailJpeg: thumbnail,
+      diagnosticJpeg: diagnostic,
+    );
+  }
+
+  /// Mild global auto-levels used before segmentation. Low-light captures with
+  /// compressed luminance range gain contrast; already-normal images stay
+  /// almost unchanged. The same mapping is applied to high-resolution samples
+  /// so the background palette remains consistent with the source image.
+  static ({double gain, double offset}) _estimateToneMap(RgbImageData guide) {
+    final histogram = List<int>.filled(256, 0);
+    final width = guide.width;
+    final height = guide.height;
+    final pixels = width * height;
+    final ring = math.max(4, (math.min(width, height) * 0.06).round());
+    var ringSum = 0.0;
+    var ringSumSq = 0.0;
+    var ringCount = 0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        final index = (y * width + x) * 3;
+        final luma =
+            (0.299 * guide.rgb[index] +
+                    0.587 * guide.rgb[index + 1] +
+                    0.114 * guide.rgb[index + 2])
+                .round()
+                .clamp(0, 255);
+        histogram[luma]++;
+        if (x < ring || x >= width - ring || y < ring || y >= height - ring) {
+          ringSum += luma;
+          ringSumSq += luma * luma;
+          ringCount++;
+        }
+      }
+    }
+    // Never amplify a textured background: the boost would turn grain and
+    // leather/paper texture into false foreground. Only apply auto-levels
+    // when the border surface itself is uniform.
+    if (ringCount > 0) {
+      final mean = ringSum / ringCount;
+      final variance = math.max(0.0, ringSumSq / ringCount - mean * mean);
+      if (math.sqrt(variance) > 10.0) return (gain: 1.0, offset: 0.0);
+    }
+    int percentile(double fraction) {
+      final target = math.max(1, (pixels * fraction).ceil());
+      var cumulative = 0;
+      for (var value = 0; value < 256; value++) {
+        cumulative += histogram[value];
+        if (cumulative >= target) return value;
+      }
+      return 128;
+    }
+
+    final low = percentile(0.02);
+    final high = percentile(0.98);
+    final range = high - low;
+    if (range < 12) return (gain: 1.0, offset: 0.0);
+    final gain = (235.0 / range).clamp(1.0, 1.45).toDouble();
+    if ((gain - 1.0).abs() < 0.01) return (gain: 1.0, offset: 0.0);
+    final offset = 10.0 - low * gain;
+    return (gain: gain, offset: offset);
+  }
+
+  static RgbImageData _applyToneMap(
+    RgbImageData source,
+    double gain,
+    double offset,
+  ) {
+    if ((gain - 1.0).abs() < 0.001 && offset.abs() < 0.001) return source;
+    final rgb = Uint8List(source.rgb.length);
+    for (var i = 0; i < rgb.length; i++) {
+      rgb[i] = (source.rgb[i] * gain + offset).round().clamp(0, 255);
+    }
+    return RgbImageData(width: source.width, height: source.height, rgb: rgb);
+  }
+
+  /// Crops the guide region supplied by the camera view and resamples it to
+  /// the fixed analysis resolution. Older callers that do not pass a region
+  /// fall back to a centered square.
+  _GuideCrop _cropGuideRegion(RgbSourceImage source, CaptureRegion? region) {
+    final size = PipelineContract.analysisSize;
+    final double left;
+    final double top;
+    final double regionWidth;
+    final double regionHeight;
+    if (region != null && region.isUsable) {
+      left = region.left * source.width;
+      top = region.top * source.height;
+      regionWidth = region.width * source.width;
+      regionHeight = region.height * source.height;
+    } else {
+      final side =
+          math.min(source.width, source.height) *
+          PipelineContract.guideCropFraction;
+      left = (source.width - side) / 2.0;
+      top = (source.height - side) / 2.0;
+      regionWidth = side;
+      regionHeight = side;
+    }
+    final rgb = Uint8List(size * size * 3);
+    for (var y = 0; y < size; y++) {
+      final sy = top + (y + 0.5) * regionHeight / size - 0.5;
+      for (var x = 0; x < size; x++) {
+        final sx = left + (x + 0.5) * regionWidth / size - 0.5;
+        final sample = source.sampleBilinear(sx, sy);
+        final index = (y * size + x) * 3;
+        rgb[index] = sample.r;
+        rgb[index + 1] = sample.g;
+        rgb[index + 2] = sample.b;
+      }
+    }
+    return _GuideCrop(
+      image: RgbImageData(width: size, height: size, rgb: rgb),
+      left: left,
+      top: top,
+      regionWidth: regionWidth,
+      regionHeight: regionHeight,
+    );
+  }
+
+  /// Finds the blade axis, head/tip direction, and a tip-anchored square
+  /// window. Returns null when the mask is too small to describe a blade.
+  _BladeFrame? _findBladeFrame(RgbImageData guide, Uint8List mask) {
+    final width = guide.width;
+    final height = guide.height;
+    var count = 0;
+    var sumX = 0.0;
+    var sumY = 0.0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        count++;
+        sumX += x;
+        sumY += y;
+      }
+    }
+    if (count < 30) return null;
+    final centerX = sumX / count;
+    final centerY = sumY / count;
+    var covXX = 0.0;
+    var covYY = 0.0;
+    var covXY = 0.0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        final dx = x - centerX;
+        final dy = y - centerY;
+        covXX += dx * dx;
+        covYY += dy * dy;
+        covXY += dx * dy;
+      }
+    }
+    // The principal axis is dominated by the long blade even when a finger
+    // or keychain is attached near the wider head.
+    final angle = 0.5 * math.atan2(2 * covXY, covXX - covYY);
+    final dirX = math.cos(angle);
+    final dirY = math.sin(angle);
+
+    const bins = 128;
+    var minU = double.infinity;
+    var maxU = double.negativeInfinity;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        final dx = x - centerX;
+        final dy = y - centerY;
+        final u = dx * dirX + dy * dirY;
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+      }
+    }
+    final spanU = maxU - minU;
+    if (!spanU.isFinite || spanU < 8) return null;
+
+    final binMinV = List<double>.filled(bins, double.infinity);
+    final binMaxV = List<double>.filled(bins, double.negativeInfinity);
+    final crossX = -dirY;
+    final crossY = dirX;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        final dx = x - centerX;
+        final dy = y - centerY;
+        final u = dx * dirX + dy * dirY;
+        final v = dx * crossX + dy * crossY;
+        final bin = ((u - minU) / spanU * (bins - 1)).round().clamp(
+          0,
+          bins - 1,
+        );
+        if (v < binMinV[bin]) binMinV[bin] = v;
+        if (v > binMaxV[bin]) binMaxV[bin] = v;
+      }
+    }
+    final thickness = List<double>.filled(bins, 0);
+    final positive = <double>[];
+    for (var i = 0; i < bins; i++) {
+      if (binMaxV[i] >= binMinV[i]) {
+        thickness[i] = binMaxV[i] - binMinV[i] + 1;
+        positive.add(thickness[i]);
+      }
+    }
+    if (positive.length < 4) return null;
+    positive.sort();
+    final shaftExtent = math.max(
+      4.0,
+      positive[(positive.length * 0.25).floor()],
+    );
+
+    var firstBin = 0;
+    while (firstBin < bins && thickness[firstBin] <= 0) {
+      firstBin++;
+    }
+    var lastBin = bins - 1;
+    while (lastBin >= 0 && thickness[lastBin] <= 0) {
+      lastBin--;
+    }
+    final endBins = math.max(1, ((lastBin - firstBin + 1) * 0.25).round());
+    double endMean(int start, int end) {
+      var sum = 0.0;
+      var n = 0;
+      for (var i = start; i <= end && i < bins; i++) {
+        if (thickness[i] <= 0) continue;
+        sum += thickness[i];
+        n++;
+      }
+      return n == 0 ? 0 : sum / n;
+    }
+
+    final leftMean = endMean(firstBin, firstBin + endBins - 1);
+    final rightMean = endMean(lastBin - endBins + 1, lastBin);
+    // Point from the wider head toward the narrow tip.
+    final directionSign = leftMean >= rightMean ? 1.0 : -1.0;
+    final tipDirX = dirX * directionSign;
+    final tipDirY = dirY * directionSign;
+    final phaseX = -tipDirY;
+    final phaseY = tipDirX;
+
+    var tipT = double.negativeInfinity;
+    var tipX = centerX;
+    var tipY = centerY;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        final t = (x - centerX) * tipDirX + (y - centerY) * tipDirY;
+        if (t > tipT) {
+          tipT = t;
+          tipX = x.toDouble();
+          tipY = y.toDouble();
+        }
+      }
+    }
+    // The segmenter works inside an inset window; touching that window is
+    // how a clipped blade tip presents itself. Only the tip end is checked,
+    // so fingers or a keychain crossing the boundary near the head remain
+    // acceptable.
+    final inset = segmenter.insetFraction;
+    final bx0 = (width * inset).round().clamp(0, width - 1).toDouble();
+    final by0 = (height * inset).round().clamp(0, height - 1).toDouble();
+    final bx1 = (width * (1 - inset)).round().clamp(0, width - 1).toDouble();
+    final by1 = (height * (1 - inset)).round().clamp(0, height - 1).toDouble();
+    const boundaryMargin = 2.0;
+    final tipNearBoundary =
+        tipX <= bx0 + boundaryMargin ||
+        tipY <= by0 + boundaryMargin ||
+        tipX >= bx1 - boundaryMargin ||
+        tipY >= by1 - boundaryMargin;
+    final windowLength = math.min(spanU, math.max(8.0, shaftExtent * 4.5));
+    final extendedLength = math.min(spanU, math.max(8.0, shaftExtent * 12.0));
+    final startT = tipT - windowLength;
+    final centerT = tipT - windowLength / 2.0;
+    final extendedStartT = tipT - extendedLength;
+    final extendedCenterT = tipT - extendedLength / 2.0;
+    // Only the blade-axis extent is checked for clipping. The square window
+    // is deliberately taller than the blade, and its background corners may
+    // legitimately fall outside the guide without clipping any teeth.
+    final startX = centerX + startT * tipDirX;
+    final startY = centerY + startT * tipDirY;
+    final windowClipped =
+        startX <= bx0 + boundaryMargin ||
+        startY <= by0 + boundaryMargin ||
+        startX >= bx1 - boundaryMargin ||
+        startY >= by1 - boundaryMargin;
+    var minV = double.infinity;
+    var maxV = double.negativeInfinity;
+    var extendedMinV = double.infinity;
+    var extendedMaxV = double.negativeInfinity;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        if (mask[y * width + x] == 0) continue;
+        final dx = x - centerX;
+        final dy = y - centerY;
+        final t = dx * tipDirX + dy * tipDirY;
+        if (t < extendedStartT) continue;
+        final v = dx * phaseX + dy * phaseY;
+        if (v < extendedMinV) extendedMinV = v;
+        if (v > extendedMaxV) extendedMaxV = v;
+        if (t < startT) continue;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+    if (!minV.isFinite || !maxV.isFinite) return null;
+    if (!extendedMinV.isFinite || !extendedMaxV.isFinite) return null;
+    final centerV = (minV + maxV) / 2.0;
+    final extendedCenterV = (extendedMinV + extendedMaxV) / 2.0;
+    final baseWindowSize = math.max(16.0, windowLength / 0.94);
+    return _BladeFrame(
+      centerX: centerX + centerT * tipDirX + centerV * phaseX,
+      centerY: centerY + centerT * tipDirY + centerV * phaseY,
+      tipDirX: tipDirX,
+      tipDirY: tipDirY,
+      phaseX: phaseX,
+      phaseY: phaseY,
+      windowSize: baseWindowSize,
+      clipped: tipNearBoundary || windowClipped,
+      shearSlope: 0,
+      shearIntercept: _geometryGridSize / 2.0,
+      spineSide: KeySpineSide.none,
+      extendedCenterX:
+          centerX + extendedCenterT * tipDirX + extendedCenterV * phaseX,
+      extendedCenterY:
+          centerY + extendedCenterT * tipDirY + extendedCenterV * phaseY,
+      extendedWindowSize: math.max(16.0, extendedLength / 0.94),
+    );
+  }
+
+  /// Samples a small rectified mask grid and checks which silhouette side is
+  /// straighter. The straighter side becomes the spine reference used to
+  /// shear the final blade window and level the teeth profile.
+  _SpineAnalysis _analyzeSpine(
+    Uint8List mask,
+    int width,
+    int height,
+    _BladeFrame frame,
+  ) {
+    const size = _geometryGridSize;
+    final topXs = <double>[];
+    final topYs = <double>[];
+    final bottomXs = <double>[];
+    final bottomYs = <double>[];
+    for (var ox = 0; ox < size; ox++) {
+      final x = ox + 0.5;
+      double? top;
+      double? bottom;
+      for (var oy = 0; oy < size; oy++) {
+        final y = oy + 0.5;
+        final t = (x / size - 0.5) * frame.windowSize;
+        final v = (y / size - 0.5) * frame.windowSize;
+        final gx = frame.centerX + t * frame.tipDirX + v * frame.phaseX;
+        final gy = frame.centerY + t * frame.tipDirY + v * frame.phaseY;
+        if (_maskCoverage(mask, width, height, gx, gy) >= 0.5) {
+          top ??= y;
+          bottom = y;
+        }
+      }
+      if (top != null && bottom != null && bottom > top) {
+        topXs.add(x);
+        topYs.add(top);
+        bottomXs.add(x);
+        bottomYs.add(bottom);
+      }
+    }
+    if (topXs.length < 12) {
+      return _SpineAnalysis.fallback();
+    }
+    // Fit only the middle of the blade. The head/shoulder and rounded tip
+    // deform both edges and were the main reason spine selection flipped
+    // between captures.
+    final firstX = topXs.first;
+    final lastX = topXs.last;
+    final spanX = math.max(1.0, lastX - firstX);
+    final fitTopXs = <double>[];
+    final fitTopYs = <double>[];
+    final fitBottomXs = <double>[];
+    final fitBottomYs = <double>[];
+    for (var i = 0; i < topXs.length; i++) {
+      final fraction = (topXs[i] - firstX) / spanX;
+      if (fraction < 0.18 || fraction > 0.94) continue;
+      fitTopXs.add(topXs[i]);
+      fitTopYs.add(topYs[i]);
+      fitBottomXs.add(bottomXs[i]);
+      fitBottomYs.add(bottomYs[i]);
+    }
+    if (fitTopXs.length < 10) {
+      fitTopXs
+        ..clear()
+        ..addAll(topXs);
+      fitTopYs
+        ..clear()
+        ..addAll(topYs);
+      fitBottomXs
+        ..clear()
+        ..addAll(bottomXs);
+      fitBottomYs
+        ..clear()
+        ..addAll(bottomYs);
+    }
+    final topFit = fitRobustLine(fitTopXs, fitTopYs, tolerance: 3.2);
+    final bottomFit = fitRobustLine(fitBottomXs, fitBottomYs, tolerance: 3.2);
+    final topWins = topFit.score >= bottomFit.score;
+    final best = topWins ? topFit : bottomFit;
+    // Require a clearly straight side before using spine-based geometry.
+    // Ambiguous or toothed edges stay on the stable rough-frame fallback
+    // instead of switching geometry between captures of the same key. The
+    // descriptor format itself is identical in both modes.
+    final confident =
+        best.score >= 0.60 &&
+        best.inlierFraction >= 0.62 &&
+        best.longestRunFraction >= 0.50 &&
+        best.inlierCount >= 4 &&
+        best.slope.isFinite &&
+        best.slope.abs() <= 0.12;
+    if (kDebugMode) {
+      debugPrint(
+        '[KeyGeometry] spineDiag topScore=${topFit.score.toStringAsFixed(3)} '
+        'topInlier=${topFit.inlierFraction.toStringAsFixed(2)} '
+        'topRun=${topFit.longestRunFraction.toStringAsFixed(2)} '
+        'topSlope=${topFit.slope.toStringAsFixed(4)} '
+        'bottomScore=${bottomFit.score.toStringAsFixed(3)} '
+        'bottomInlier=${bottomFit.inlierFraction.toStringAsFixed(2)} '
+        'bottomRun=${bottomFit.longestRunFraction.toStringAsFixed(2)} '
+        'bottomSlope=${bottomFit.slope.toStringAsFixed(4)} '
+        'chosen=${topWins ? 'top' : 'bottom'} confident=$confident',
+      );
+    }
+    if (!confident) {
+      return _SpineAnalysis.fallback(
+        score: best.score,
+        inlier: best.inlierFraction,
+        rms: best.rmsResidual,
+      );
+    }
+    return _SpineAnalysis(
+      fit: best,
+      side: topWins ? KeySpineSide.top : KeySpineSide.bottom,
+      fallback: false,
+      teethFit: topWins ? bottomFit : topFit,
+    );
+  }
+
+  /// Rectifies the blade window from the original-resolution image.
+  ///
+  /// The guide mask confines sampling to the already-selected key component.
+  /// Four subpixel samples per output pixel then re-evaluate the foreground
+  /// colour rule on the source image, producing an antialiased silhouette at
+  /// the higher blade resolution instead of a staircase from the guide mask.
+  ProcessedKeyImage? _cropBlade(
+    RgbSourceImage source,
+    _GuideCrop crop,
+    SegmentationSuccess segmentation,
+    _BladeFrame frame,
+    Homography? outputToRough,
+    double toneGain,
+    double toneOffset,
+  ) {
+    final outputSize = PipelineContract.bladeInputSize;
+    final background = PipelineContract.maskedBackgroundRgb;
+    final guide = crop.image;
+    final guideMask = segmentation.mask;
+    final backgroundModel = segmentation.background;
+    final rgb = Uint8List(outputSize * outputSize * 3);
+    final outputMask = Uint8List(outputSize * outputSize);
+    final luma = Float64List(outputSize * outputSize);
+    final half = frame.windowSize / 2.0;
+    if (half <= 0) return null;
+
+    const subpixelOffsets = <double>[-0.25, 0.25];
+    const samplesPerPixel = 4;
+    final guideStep = frame.windowSize / outputSize;
+    final roughSize = _geometryGridSize.toDouble();
+    final roughScale = roughSize / outputSize;
+    ({double gx, double gy}) outputToGuide(double outX, double outY) {
+      final xOutput = outX * roughScale;
+      final yOutput = outY * roughScale;
+      double xRough;
+      double yRough;
+      if (outputToRough != null) {
+        final projected = outputToRough.transform(Point2D(xOutput, yOutput));
+        xRough = projected.x;
+        yRough = projected.y;
+      } else {
+        xRough = xOutput;
+        // Shear that puts the fitted spine on the centre row. With no spine
+        // (slope 0, intercept size/2) this is the identity.
+        yRough =
+            yOutput +
+            frame.shearSlope * xRough +
+            frame.shearIntercept -
+            roughSize / 2.0;
+      }
+      final t = (xRough / roughSize - 0.5) * frame.windowSize;
+      final v = (yRough / roughSize - 0.5) * frame.windowSize;
+      return (
+        gx: frame.centerX + t * frame.tipDirX + v * frame.phaseX,
+        gy: frame.centerY + t * frame.tipDirY + v * frame.phaseY,
+      );
+    }
+
+    for (var oy = 0; oy < outputSize; oy++) {
+      for (var ox = 0; ox < outputSize; ox++) {
+        final center = outputToGuide(ox + 0.5, oy + 0.5);
+        final gx = center.gx;
+        final gy = center.gy;
+        final centerCoverage = _maskCoverage(
+          guideMask,
+          guide.width,
+          guide.height,
+          gx,
+          gy,
+        );
+        final north = _maskCoverage(
+          guideMask,
+          guide.width,
+          guide.height,
+          gx,
+          gy - guideStep * 0.75,
+        );
+        final south = _maskCoverage(
+          guideMask,
+          guide.width,
+          guide.height,
+          gx,
+          gy + guideStep * 0.75,
+        );
+        final west = _maskCoverage(
+          guideMask,
+          guide.width,
+          guide.height,
+          gx - guideStep * 0.75,
+          gy,
+        );
+        final east = _maskCoverage(
+          guideMask,
+          guide.width,
+          guide.height,
+          gx + guideStep * 0.75,
+          gy,
+        );
+        final minCoverage = math.min(
+          centerCoverage,
+          math.min(math.min(north, south), math.min(west, east)),
+        );
+        final maxCoverage = math.max(
+          centerCoverage,
+          math.max(math.max(north, south), math.max(west, east)),
+        );
+        if (maxCoverage <= 0.001) continue;
+
+        final outIndex = oy * outputSize + ox;
+        if (minCoverage >= 0.999) {
+          // Clearly inside the selected key: one source sample is enough.
+          final sx = crop.sourceX(gx);
+          final sy = crop.sourceY(gy);
+          final sample = source.sampleBilinear(sx, sy);
+          outputMask[outIndex] = 255;
+          luma[outIndex] =
+              0.299 * sample.r + 0.587 * sample.g + 0.114 * sample.b;
+          continue;
+        }
+
+        // Boundary band: supersample the silhouette against the source image
+        // and the shadow-aware background rule.
+        var foregroundSamples = 0;
+        var lumaSum = 0.0;
+        for (final dy in subpixelOffsets) {
+          for (final dx in subpixelOffsets) {
+            final samplePoint = outputToGuide(ox + 0.5 + dx, oy + 0.5 + dy);
+            final sgx = samplePoint.gx;
+            final sgy = samplePoint.gy;
+            if (_maskCoverage(guideMask, guide.width, guide.height, sgx, sgy) <
+                0.2) {
+              continue;
+            }
+            final sx = crop.sourceX(sgx);
+            final sy = crop.sourceY(sgy);
+            final sample = source.sampleBilinear(sx, sy);
+            // Match the auto-levels applied to the guide before segmentation.
+            final adjusted = RgbSample(
+              (sample.r * toneGain + toneOffset).round().clamp(0, 255),
+              (sample.g * toneGain + toneOffset).round().clamp(0, 255),
+              (sample.b * toneGain + toneOffset).round().clamp(0, 255),
+            );
+            if (backgroundModel.isForeground(
+                  adjusted.r,
+                  adjusted.g,
+                  adjusted.b,
+                ) &&
+                _matchesKeyColour(adjusted, segmentation.keyColor)) {
+              foregroundSamples++;
+              lumaSum += 0.299 * sample.r + 0.587 * sample.g + 0.114 * sample.b;
+            }
+          }
+        }
+        if (foregroundSamples == 0) continue;
+        outputMask[outIndex] = (foregroundSamples * 255 / samplesPerPixel)
+            .round();
+        luma[outIndex] = lumaSum / foregroundSamples;
+      }
+    }
+
+    // Contrast stretch with a small unsharp mask computed on the rectified
+    // grid, keeping tooth edges crisp while keeping the neutral background.
+    double lumaAt(int x, int y) {
+      if (x < 0 || y < 0 || x >= outputSize || y >= outputSize) {
+        return background[0].toDouble();
+      }
+      final index = y * outputSize + x;
+      if (outputMask[index] == 0) return background[0].toDouble();
+      return luma[index];
+    }
+
+    for (var oy = 0; oy < outputSize; oy++) {
+      for (var ox = 0; ox < outputSize; ox++) {
+        final outIndex = oy * outputSize + ox;
+        final outRgbIndex = outIndex * 3;
+        if (outputMask[outIndex] == 0) {
+          rgb[outRgbIndex] = background[0];
+          rgb[outRgbIndex + 1] = background[1];
+          rgb[outRgbIndex + 2] = background[2];
+          continue;
+        }
+        final center = luma[outIndex];
+        final neighbors =
+            (lumaAt(ox - 1, oy) +
+                lumaAt(ox + 1, oy) +
+                lumaAt(ox, oy - 1) +
+                lumaAt(ox, oy + 1)) /
+            4.0;
+        final sharpened = center + 0.8 * (center - neighbors);
+        final contrasted = (sharpened - 128.0) * 1.35 + 128.0;
+        final value = contrasted.round().clamp(0, 255);
+        rgb[outRgbIndex] = value;
+        rgb[outRgbIndex + 1] = value;
+        rgb[outRgbIndex + 2] = value;
+      }
+    }
+    return ProcessedKeyImage(
+      width: outputSize,
+      height: outputSize,
+      rgb: rgb,
+      mask: outputMask,
+      spineSide: frame.spineSide,
+    );
+  }
+
+  /// Builds a debug-only two-panel image: the selected/rejected components and
+  /// blade window on the left, and the rectified silhouette with detected edge
+  /// points on the right. It is kept with scan history and expires with it.
+  Uint8List? _buildDiagnosticOverlay(
+    _GuideCrop crop,
+    SegmentationSuccess segmentation,
+    _BladeFrame frame,
+    ProcessedKeyImage processed,
+  ) {
+    try {
+      const panel = 384;
+      final canvas = img.Image(width: panel * 2, height: panel);
+      img.fill(canvas, color: img.ColorRgb8(20, 20, 24));
+      final guide = crop.image;
+      final guideSize = guide.width;
+      final scale = panel / guideSize;
+
+      for (var y = 0; y < panel; y++) {
+        final gy = (((y + 0.5) / scale) - 0.5).round().clamp(0, guideSize - 1);
+        for (var x = 0; x < panel; x++) {
+          final gx = (((x + 0.5) / scale) - 0.5).round().clamp(
+            0,
+            guideSize - 1,
+          );
+          final index = (gy * guideSize + gx) * 3;
+          canvas.setPixelRgb(
+            x,
+            y,
+            guide.rgb[index],
+            guide.rgb[index + 1],
+            guide.rgb[index + 2],
+          );
+        }
+      }
+
+      for (final component in segmentation.components) {
+        final color = component.selected
+            ? const <int>[40, 220, 110]
+            : const <int>[255, 95, 95];
+        _drawDiagnosticRect(
+          canvas,
+          component.bounds.minX * scale,
+          component.bounds.minY * scale,
+          component.bounds.maxX * scale,
+          component.bounds.maxY * scale,
+          color,
+        );
+      }
+
+      ({double x, double y}) panelPoint(double gx, double gy) =>
+          (x: gx * scale, y: gy * scale);
+      final half = frame.windowSize / 2.0;
+      ({double x, double y}) windowCorner(double tSign, double vSign) {
+        final gx =
+            frame.centerX +
+            tSign * half * frame.tipDirX +
+            vSign * half * frame.phaseX;
+        final gy =
+            frame.centerY +
+            tSign * half * frame.tipDirY +
+            vSign * half * frame.phaseY;
+        return panelPoint(gx, gy);
+      }
+
+      final topLeft = windowCorner(-1, -1);
+      final topRight = windowCorner(1, -1);
+      final bottomRight = windowCorner(1, 1);
+      final bottomLeft = windowCorner(-1, 1);
+      const cyan = [80, 220, 255];
+      _drawDiagnosticLine(canvas, topLeft, topRight, cyan);
+      _drawDiagnosticLine(canvas, topRight, bottomRight, cyan);
+      _drawDiagnosticLine(canvas, bottomRight, bottomLeft, cyan);
+      _drawDiagnosticLine(canvas, bottomLeft, topLeft, cyan);
+
+      final axisStart = windowCorner(-1, 0);
+      final axisEnd = windowCorner(1, 0);
+      _drawDiagnosticLine(canvas, axisStart, axisEnd, const <int>[
+        255,
+        220,
+        60,
+      ]);
+      final tip = panelPoint(
+        frame.centerX + half * frame.tipDirX,
+        frame.centerY + half * frame.tipDirY,
+      );
+      _drawDiagnosticMarker(canvas, tip.x, tip.y, const <int>[255, 70, 70]);
+
+      // Right panel: rectified blade with sampled edge points.
+      final rectScaleX = panel / processed.width;
+      final rectScaleY = panel / processed.height;
+      for (var y = 0; y < processed.height; y++) {
+        final oy = (y * rectScaleY).round().clamp(0, panel - 1);
+        for (var x = 0; x < processed.width; x++) {
+          final ox = (x * rectScaleX).round().clamp(0, panel - 1);
+          final index = (y * processed.width + x) * 3;
+          canvas.setPixelRgb(
+            panel + ox,
+            oy,
+            processed.rgb[index],
+            processed.rgb[index + 1],
+            processed.rgb[index + 2],
+          );
+        }
+      }
+      if (processed.spineSide != KeySpineSide.none) {
+        final spineY = panel / 2.0;
+        _drawDiagnosticLine(
+          canvas,
+          (x: panel.toDouble(), y: spineY),
+          (x: (panel * 2 - 1).toDouble(), y: spineY),
+          const <int>[60, 230, 110],
+        );
+      }
+      for (var x = 0; x < processed.width; x++) {
+        var top = processed.height;
+        var bottom = -1;
+        for (var y = 0; y < processed.height; y++) {
+          if (processed.mask[y * processed.width + x] >= 128) {
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+          }
+        }
+        if (bottom < 0) continue;
+        final px = panel + (x * rectScaleX).round();
+        _drawDiagnosticMarker(
+          canvas,
+          px.toDouble(),
+          top * rectScaleY,
+          const <int>[255, 220, 60],
+        );
+        _drawDiagnosticMarker(
+          canvas,
+          px.toDouble(),
+          bottom * rectScaleY,
+          const <int>[70, 235, 235],
+        );
+      }
+      return Uint8List.fromList(img.encodeJpg(canvas, quality: 70));
+    } on Object {
+      return null;
+    }
+  }
+
+  static void _drawDiagnosticLine(
+    img.Image canvas,
+    ({double x, double y}) a,
+    ({double x, double y}) b,
+    List<int> color,
+  ) {
+    final dx = b.x - a.x;
+    final dy = b.y - a.y;
+    final steps = math.max(dx.abs(), dy.abs()).ceil().clamp(1, 4000);
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final x = (a.x + dx * t).round();
+      final y = (a.y + dy * t).round();
+      _drawDiagnosticMarker(canvas, x.toDouble(), y.toDouble(), color);
+    }
+  }
+
+  static void _drawDiagnosticRect(
+    img.Image canvas,
+    double left,
+    double top,
+    double right,
+    double bottom,
+    List<int> color,
+  ) {
+    final points = <({double x, double y})>[
+      (x: left, y: top),
+      (x: right, y: top),
+      (x: right, y: bottom),
+      (x: left, y: bottom),
+    ];
+    for (var i = 0; i < 4; i++) {
+      _drawDiagnosticLine(canvas, points[i], points[(i + 1) % 4], color);
+    }
+  }
+
+  static void _drawDiagnosticMarker(
+    img.Image canvas,
+    double x,
+    double y,
+    List<int> color,
+  ) {
+    final cx = x.round();
+    final cy = y.round();
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        final px = cx + dx;
+        final py = cy + dy;
+        if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) {
+          continue;
+        }
+        canvas.setPixelRgb(px, py, color[0], color[1], color[2]);
+      }
+    }
+  }
+
+  /// Rejects a touching background pattern whose colour is very different
+  /// from the selected key component while allowing normal metal shading.
+  static bool _matchesKeyColour(RgbSample sample, KeyColorCluster? keyColor) {
+    if (keyColor == null) return true;
+    final maxDelta = math.max(
+      (sample.r - keyColor.red).abs(),
+      math.max(
+        (sample.g - keyColor.green).abs(),
+        (sample.b - keyColor.blue).abs(),
+      ),
+    );
+    return maxDelta <= 90;
+  }
+
+  /// Bilinear coverage of the binary guide mask at a guide-space coordinate.
+  static double _maskCoverage(
+    Uint8List mask,
+    int width,
+    int height,
+    double x,
+    double y,
+  ) {
+    if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return 0.0;
+    final x0 = x.floor();
+    final y0 = y.floor();
+    final x1 = math.min(x0 + 1, width - 1);
+    final y1 = math.min(y0 + 1, height - 1);
+    final fx = x - x0;
+    final fy = y - y0;
+    final top = mask[y0 * width + x0] * (1 - fx) + mask[y0 * width + x1] * fx;
+    final bottom =
+        mask[y1 * width + x0] * (1 - fx) + mask[y1 * width + x1] * fx;
+    return (top * (1 - fy) + bottom * fy) / 255.0;
+  }
+}
+
+class _GuideCrop {
+  const _GuideCrop({
+    required this.image,
+    required this.left,
+    required this.top,
+    required this.regionWidth,
+    required this.regionHeight,
+  });
+
+  final RgbImageData image;
+  final double left;
+  final double top;
+  final double regionWidth;
+  final double regionHeight;
+
+  double get _size => image.width.toDouble();
+
+  /// Maps a guide-image pixel coordinate back to the oriented source image.
+  double sourceX(double guideX) =>
+      left + (guideX + 0.5) * regionWidth / _size - 0.5;
+
+  double sourceY(double guideY) =>
+      top + (guideY + 0.5) * regionHeight / _size - 0.5;
+}
+
+/// Number of pixels used by the cheap rough-mask geometry pass.
+const int _geometryGridSize = 160;
+
+class _SpineAnalysis {
+  const _SpineAnalysis({
+    required this.fit,
+    required this.side,
+    required this.fallback,
+    this.teethFit,
+  });
+
+  factory _SpineAnalysis.fallback({
+    double? score,
+    double? inlier,
+    double? rms,
+  }) {
+    return _SpineAnalysis(
+      fit: LineFit(
+        slope: 0,
+        intercept: _geometryGridSize / 2.0,
+        inlierFraction: inlier ?? 0,
+        rmsResidual: rms ?? double.infinity,
+        longestRunFraction: 0,
+        score: score ?? 0,
+        inlierCount: 0,
+      ),
+      side: KeySpineSide.none,
+      fallback: true,
+    );
+  }
+
+  final LineFit fit;
+  final KeySpineSide side;
+  final bool fallback;
+
+  /// Robust baseline of the opposite (teeth) side when a spine was found.
+  final LineFit? teethFit;
+}
+
+class _BladeFrame {
+  const _BladeFrame({
+    required this.centerX,
+    required this.centerY,
+    required this.tipDirX,
+    required this.tipDirY,
+    required this.phaseX,
+    required this.phaseY,
+    required this.windowSize,
+    required this.clipped,
+    required this.shearSlope,
+    required this.shearIntercept,
+    required this.spineSide,
+    required this.extendedCenterX,
+    required this.extendedCenterY,
+    required this.extendedWindowSize,
+  });
+
+  final double centerX;
+  final double centerY;
+  final double tipDirX;
+  final double tipDirY;
+  final double phaseX;
+  final double phaseY;
+  final double windowSize;
+  final bool clipped;
+
+  /// Rough-grid shear (y = slope*x + intercept) that levels the spine.
+  final double shearSlope;
+  final double shearIntercept;
+  final KeySpineSide spineSide;
+
+  /// Wider tip-anchored window used when a straight spine is found so longer
+  /// blades keep their shoulder-side teeth.
+  final double extendedCenterX;
+  final double extendedCenterY;
+  final double extendedWindowSize;
+
+  _BladeFrame expanded() {
+    return _BladeFrame(
+      centerX: extendedCenterX,
+      centerY: extendedCenterY,
+      tipDirX: tipDirX,
+      tipDirY: tipDirY,
+      phaseX: phaseX,
+      phaseY: phaseY,
+      windowSize: extendedWindowSize,
+      clipped: clipped,
+      shearSlope: 0,
+      shearIntercept: _geometryGridSize / 2.0,
+      spineSide: KeySpineSide.none,
+      extendedCenterX: extendedCenterX,
+      extendedCenterY: extendedCenterY,
+      extendedWindowSize: extendedWindowSize,
+    );
+  }
+}

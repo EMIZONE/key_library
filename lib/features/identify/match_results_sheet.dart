@@ -1,0 +1,338 @@
+import 'package:flutter/material.dart';
+
+import '../../domain/models/keyring.dart';
+import '../../domain/models/match_result.dart';
+import '../../domain/models/teeth_profile.dart';
+import '../../l10n/app_strings.dart';
+import '../catalog/key_organization.dart';
+import 'teeth_comparison.dart';
+
+class MatchResultsSheet extends StatelessWidget {
+  const MatchResultsSheet({
+    super.key,
+    required this.result,
+    required this.onAddReference,
+    this.queryProfile,
+    this.keyringsByProfile = const <int, List<Keyring>>{},
+  });
+
+  final MatchResult result;
+  final VoidCallback onAddReference;
+
+  /// Teeth profile of the scanned key, shown alongside saved references.
+  final TeethProfile? queryProfile;
+
+  /// Current keyrings for each candidate profile id.
+  final Map<int, List<Keyring>> keyringsByProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = AppStrings.of(context);
+    final title = _title(s);
+    final description = _description(s);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              title,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(description, style: theme.textTheme.bodyMedium),
+            if (result.candidates.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 16),
+              for (var i = 0; i < result.candidates.length; i++)
+                _CandidateCard(
+                  candidate: result.candidates[i],
+                  rank: i + 1,
+                  queryProfile: queryProfile,
+                  keyrings:
+                      keyringsByProfile[result.candidates[i].profile.id] ??
+                      const <Keyring>[],
+                ),
+            ],
+            const SizedBox(height: 16),
+            if (result.status == MatchStatus.emptyCatalog ||
+                result.status == MatchStatus.reEnrollmentRequired)
+              FilledButton.icon(
+                onPressed: onAddReference,
+                icon: const Icon(Icons.add),
+                label: Text(
+                  result.status == MatchStatus.emptyCatalog
+                      ? s.t('Añadir llave de referencia')
+                      : s.t('Abrir catálogo'),
+                ),
+              ),
+            if (result.status == MatchStatus.emptyCatalog ||
+                result.status == MatchStatus.reEnrollmentRequired)
+              const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(s.t('Escanear otra')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _title(AppStrings s) {
+    switch (result.status) {
+      case MatchStatus.emptyCatalog:
+        return s.t('Aún no hay llaves de referencia');
+      case MatchStatus.reEnrollmentRequired:
+        return s.t('Las llaves de referencia deben volver a enrolarse');
+      case MatchStatus.matched:
+        return s.t('Mejor coincidencia');
+      case MatchStatus.noConfidentMatch:
+        return result.candidates.isEmpty
+            ? s.t('Sin coincidencia fiable')
+            : result.isAmbiguous
+            ? s.t('Coincidencias posibles')
+            : s.t('Sugerencias ordenadas');
+    }
+  }
+
+  String _description(AppStrings s) {
+    switch (result.status) {
+      case MatchStatus.emptyCatalog:
+        return s.t(
+          'Añade algunas llaves de referencia al catálogo local antes de identificar una llave.',
+        );
+      case MatchStatus.reEnrollmentRequired:
+        return s.tf(
+          'Hay {count} llaves de referencia, pero ninguna se puede buscar con el modelo actual. Vuelve a enrolarlas desde el catálogo.',
+          <String, Object?>{'count': result.catalogCount},
+        );
+      case MatchStatus.matched:
+        return s.t(
+          'Es una sugerencia visual del catálogo, no prueba de identidad exacta ni de compatibilidad con la cerradura. Verifica el código de la llave.',
+        );
+      case MatchStatus.noConfidentMatch:
+        if (result.candidates.isEmpty) {
+          return s.t(
+            'No se encontró ninguna llave de referencia parecida. Repite la foto con luz uniforme y la llave completa dentro de la guía.',
+          );
+        }
+        if (result.isAmbiguous) {
+          return s.t(
+            'Varias llaves de referencia se parecen mucho desde este ángulo. Prueba otro ángulo o gira la llave y verifica el código antes de decidir.',
+          );
+        }
+        return s.t(
+          'Sin coincidencia fiable. Estos perfiles son los candidatos visuales más cercanos, no coincidencias confirmadas.',
+        );
+    }
+  }
+}
+
+class _CandidateCard extends StatefulWidget {
+  const _CandidateCard({
+    required this.candidate,
+    required this.rank,
+    required this.queryProfile,
+    required this.keyrings,
+  });
+
+  final MatchCandidate candidate;
+  final int rank;
+  final TeethProfile? queryProfile;
+  final List<Keyring> keyrings;
+
+  @override
+  State<_CandidateCard> createState() => _CandidateCardState();
+}
+
+class _CandidateCardState extends State<_CandidateCard> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    // Show the strongest candidate's geometry immediately; other candidates
+    // stay compact until the user asks to inspect them.
+    _expanded = widget.rank == 1;
+  }
+
+  bool get _hasComparison {
+    final query = widget.queryProfile;
+    final evidence = widget.candidate.evidence;
+    if (query == null || evidence == null) return false;
+    return evidence.references.any(
+      (reference) =>
+          reference.profile != null &&
+          reference.alignment.aligned &&
+          reference.profile!.columns == query.columns,
+    );
+  }
+
+  Future<void> _openExpanded() async {
+    final query = widget.queryProfile;
+    final evidence = widget.candidate.evidence;
+    if (query == null || evidence == null) return;
+    await showTeethComparisonDialog(
+      context,
+      query: query,
+      evidence: evidence,
+      title:
+          '${widget.candidate.profile.keywayCode} · ${AppStrings.of(context).t('Perfil de dientes')}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = AppStrings.of(context);
+    final candidate = widget.candidate;
+    final rank = widget.rank;
+    final profile = candidate.profile;
+    final percent = (candidate.score.clamp(0.0, 1.0) * 100).round();
+    final subtitleParts = <String>[
+      if (profile.manufacturer != null && profile.manufacturer!.isNotEmpty)
+        profile.manufacturer!,
+      if (profile.notes.trim().isNotEmpty) profile.notes.trim(),
+    ];
+    final hasComparison = _hasComparison;
+    final showComparison = hasComparison && _expanded;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                CircleAvatar(radius: 16, child: Text('$rank')),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        profile.keywayCode,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (subtitleParts.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            subtitleParts.join(' — '),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      if (widget.keyrings.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Wrap(
+                            key: ValueKey<String>(
+                              'match-keyrings-${profile.id ?? rank}',
+                            ),
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: <Widget>[
+                              for (final keyring in widget.keyrings)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.folder_outlined,
+                                        size: 13,
+                                        color:
+                                            colorFromValue(
+                                              keyring.colorValue,
+                                            ) ??
+                                            theme.colorScheme.primary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        keyring.name,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    Text(
+                      '$percent%',
+                      key: ValueKey<String>(
+                        'match-percentage-${profile.id ?? rank}',
+                      ),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                    Text(s.t('Similitud'), style: theme.textTheme.labelSmall),
+                  ],
+                ),
+              ],
+            ),
+            if (hasComparison) ...<Widget>[
+              const SizedBox(height: 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey<String>(
+                    'toggle-teeth-comparison-${profile.id ?? rank}',
+                  ),
+                  onPressed: () => setState(() => _expanded = !_expanded),
+                  icon: Icon(
+                    _expanded ? Icons.expand_less : Icons.show_chart,
+                    size: 18,
+                  ),
+                  label: Text(
+                    s.t(_expanded ? 'Ocultar dientes' : 'Comparar dientes'),
+                  ),
+                ),
+              ),
+              if (showComparison) ...<Widget>[
+                TeethComparisonDetails(
+                  key: ValueKey<String>(
+                    'teeth-comparison-${profile.id ?? rank}',
+                  ),
+                  query: widget.queryProfile!,
+                  evidence: candidate.evidence!,
+                  onExpand: _openExpanded,
+                ),
+                const SizedBox(height: 6),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

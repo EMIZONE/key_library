@@ -1,0 +1,123 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:offline_key_identifier/domain/models/teeth_profile.dart';
+import 'package:offline_key_identifier/features/identify/teeth_comparison.dart';
+
+TeethProfile _profile(List<double> top, List<double> bottom) {
+  return TeethProfile(top: top, bottom: bottom);
+}
+
+TeethProfile _swapped(TeethProfile profile) {
+  return _profile(profile.bottom, profile.top);
+}
+
+TeethProfile _reversed(TeethProfile profile) {
+  return _profile(
+    profile.top.reversed.toList(growable: false),
+    profile.bottom.reversed.toList(growable: false),
+  );
+}
+
+void main() {
+  final reference = _profile(
+    <double>[0.1, 0.5, 0.2, 0.8, 0.3, 0.6, 0.15, 0.4],
+    <double>[0.2, 0.1, 0.4, 0.25, 0.7, 0.3, 0.55, 0.2],
+  );
+
+  test(
+    'aligned overlay draws transformed scan from the same samples as reference',
+    () {
+      for (final aligned in <bool>[true, false]) {
+        final samples = buildTeethOverlaySamples(
+          query: reference,
+          reference: reference,
+          alignment: TeethAlignment.identity,
+          alignScanToReference: aligned,
+        );
+        expect(samples.every((sample) => sample != null), isTrue);
+        for (final sample in samples) {
+          final value = sample!;
+          expect(value.queryTop, value.referenceTop);
+          expect(value.queryBottom, value.referenceBottom);
+        }
+      }
+    },
+  );
+
+  test(
+    'face-down alignment maps the raw swapped scan onto the stored reference',
+    () {
+      final query = _swapped(reference);
+      final samples = buildTeethOverlaySamples(
+        query: query,
+        reference: reference,
+        alignment: const TeethAlignment(flipped: true),
+        alignScanToReference: true,
+      );
+      for (final sample in samples) {
+        final value = sample!;
+        expect(value.queryTop, closeTo(value.referenceTop, 1e-12));
+        expect(value.queryBottom, closeTo(value.referenceBottom, 1e-12));
+      }
+    },
+  );
+
+  test('reversed and combined alignments line up on the reference axis', () {
+    final reversedQuery = _reversed(reference);
+    final reversedSamples = buildTeethOverlaySamples(
+      query: reversedQuery,
+      reference: reference,
+      alignment: const TeethAlignment(reversed: true),
+      alignScanToReference: true,
+    );
+    for (final sample in reversedSamples) {
+      final value = sample!;
+      expect(value.queryTop, closeTo(value.referenceTop, 1e-12));
+      expect(value.queryBottom, closeTo(value.referenceBottom, 1e-12));
+    }
+
+    final combinedQuery = _reversed(_swapped(reference));
+    final combinedSamples = buildTeethOverlaySamples(
+      query: combinedQuery,
+      reference: reference,
+      alignment: const TeethAlignment(flipped: true, reversed: true),
+      alignScanToReference: true,
+    );
+    for (final sample in combinedSamples) {
+      final value = sample!;
+      expect(value.queryTop, closeTo(value.referenceTop, 1e-12));
+      expect(value.queryBottom, closeTo(value.referenceBottom, 1e-12));
+    }
+  });
+
+  test(
+    'display smoothing reduces jitter without changing column positions',
+    () {
+      final noisy = _profile(
+        <double>[for (var i = 0; i < 24; i++) i.isEven ? 0.8 : -0.8],
+        <double>[for (var i = 0; i < 24; i++) i.isEven ? -0.6 : 0.6],
+      );
+      final raw = buildTeethOverlaySamples(
+        query: noisy,
+        reference: noisy,
+        alignment: TeethAlignment.identity,
+        alignScanToReference: true,
+      );
+      final smoothed = smoothTeethOverlaySamples(raw);
+      double maxStep(List<TeethOverlaySample?> samples) {
+        var result = 0.0;
+        for (var i = 1; i < samples.length; i++) {
+          final previous = samples[i - 1]!;
+          final current = samples[i]!;
+          final step = (current.queryTop - previous.queryTop).abs();
+          if (step > result) result = step;
+        }
+        return result;
+      }
+
+      expect(maxStep(smoothed), lessThan(maxStep(raw) * 0.5));
+      for (var i = 0; i < raw.length; i++) {
+        expect(smoothed[i]!.column, raw[i]!.column);
+      }
+    },
+  );
+}

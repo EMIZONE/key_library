@@ -1,0 +1,29 @@
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/AndroidManifest.xml.bak
+**/*.iml
+**/.idea/
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/ephemeral/
+android/.gradle/
+android/local.properties
+*.log
+
+# Signing material and local secrets
+key.properties
+*.jks
+*.keystore
+android/app/upload-keystore*
+android/key.properties
+
+# Personal sample photos
+samples/
+
+# Build outputs
+*.apk
+*.aab
+*.ipa
