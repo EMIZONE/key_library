@@ -1,13 +1,27 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+/// How the channel band used by the descriptor was located.
+enum DimpleBandSource {
+  /// Two persistent longitudinal guide grooves were paired and the channel
+  /// between them carries most of the relief.
+  lines,
+
+  /// The band is the fixed-width window with the strongest longitudinal relief
+  /// (the dimple channel), used when the guide lines could not be paired.
+  relief,
+
+  /// No reliable channel evidence was found; a centred band is used.
+  fallback,
+}
+
 /// Longitudinal channel between the two guide lines of a dimple key,
 /// expressed in rectified-face pixel coordinates.
 class DimpleBand {
   const DimpleBand({
     required this.left,
     required this.right,
-    required this.fromLines,
+    required this.source,
     required this.faceWidthPx,
     required this.minX,
     required this.maxX,
@@ -15,10 +29,12 @@ class DimpleBand {
 
   final double left;
   final double right;
-  final bool fromLines;
+  final DimpleBandSource source;
   final double faceWidthPx;
   final int minX;
   final int maxX;
+
+  bool get fromLines => source == DimpleBandSource.lines;
 
   double get width => math.max(1.0, right - left);
   double get center => (left + right) / 2.0;
@@ -29,14 +45,28 @@ class DimpleBand {
       ((right - minX) / math.max(1e-6, faceWidthPx)).clamp(0.0, 1.0).toDouble();
 }
 
-/// Finds the two persistent longitudinal guide lines (grooves) on a
-/// rectified dimple face.
+/// Locates the dimple channel on a rectified dimple face.
 ///
-/// Each guide line appears as a pair of opposite-sign horizontal edges that
-/// stay aligned along most of the blade. When no reliable pair of lines is
-/// found, a band centred on the rectified shaft is returned instead.
+/// On dimple keys the cut pattern sits in a longitudinal channel whose walls
+/// and dimple rims produce strong, persistent horizontal high-frequency relief
+/// along the blade, while the flat lands next to it stay smooth. The detector:
+///
+/// 1. builds a lateral relief profile of the face (mean horizontal high-pass
+///    response per column),
+/// 2. looks for two guide grooves whose interior carries most of that relief
+///    and, when found, uses the band between them ([DimpleBandSource.lines]),
+/// 3. otherwise picks the fixed-width window with the highest mean relief,
+///    which follows the dimple channel wherever it sits on the face, even if
+///    the face is rectified upside down ([DimpleBandSource.relief]),
+/// 4. falls back to a centred band when the profile has no clear structure.
 class DimpleBandDetector {
   const DimpleBandDetector._();
+
+  /// Band width as a fraction of the shaft width when anchored on relief.
+  static const double reliefBandWidthFraction = 0.42;
+
+  /// Horizontal reach (in pixels) of the high-pass used for the relief profile.
+  static const int _reliefReach = 4;
 
   static DimpleBand detect(Uint8List rgb, Uint8List mask, int size) {
     final g = size;
@@ -62,19 +92,111 @@ class DimpleBandDetector {
     if (maxX < minX) return _degenerate(g);
     final faceWidth = _medianRowWidth(m, g, minX, maxX);
 
+    // Lateral relief profile: mean |luma(x) - mean(luma(x +- reach))| over the
+    // central rows of the blade, only where the neighbourhood is inside the
+    // mask. Smooth it with a small box to suppress single-pixel noise.
+    const reach = _reliefReach;
+    final yStart = (g * 0.10).round();
+    final yEnd = (g * 0.90).round();
+    final rows = yEnd - yStart;
+    final relief = Float64List(g);
+    final coverage = Float64List(g);
+    for (
+      var x = math.max(minX + reach, reach);
+      x <= math.min(maxX - reach, g - reach - 1);
+      x++
+    ) {
+      var sum = 0.0;
+      var count = 0;
+      for (var y = yStart; y < yEnd; y++) {
+        final idx = y * g + x;
+        if (m[idx] == 0 || m[idx - reach] == 0 || m[idx + reach] == 0) {
+          continue;
+        }
+        sum += (luma[idx] - (luma[idx - reach] + luma[idx + reach]) * 0.5)
+            .abs();
+        count++;
+      }
+      coverage[x] = count / rows;
+      if (count >= rows * 0.30) relief[x] = sum / count;
+    }
+    final smooth = Float64List(g);
+    for (var x = minX + 1; x < maxX; x++) {
+      var sum = 0.0;
+      var n = 0;
+      for (var d = -2; d <= 2; d++) {
+        final xi = x + d;
+        if (xi < 0 || xi >= g) continue;
+        sum += relief[xi];
+        n++;
+      }
+      smooth[x] = sum / n;
+    }
+
+    double meanRelief(int from, int to) {
+      var sum = 0.0;
+      var n = 0;
+      for (var x = from; x < to; x++) {
+        if (coverage[x] <= 0) continue;
+        sum += smooth[x];
+        n++;
+      }
+      return n == 0 ? 0.0 : sum / n;
+    }
+
+    double meanCoverage(int from, int to) {
+      var sum = 0.0;
+      var n = 0;
+      for (var x = from; x < to; x++) {
+        sum += coverage[x];
+        n++;
+      }
+      return n == 0 ? 0.0 : sum / n;
+    }
+
+    // Fixed-width relief window.
+    final bandWidth = math.max(
+      8,
+      (faceWidth * reliefBandWidthFraction).round(),
+    );
+    final startMin = minX + 2;
+    final startMax = math.min(maxX - bandWidth - 1, g - bandWidth - 2);
+    var bestStart = -1;
+    var bestRelief = 0.0;
+    if (startMax >= startMin) {
+      for (var start = startMin; start <= startMax; start++) {
+        if (meanCoverage(start, start + bandWidth) < 0.50) continue;
+        final value = meanRelief(start, start + bandWidth);
+        if (value > bestRelief) {
+          bestRelief = value;
+          bestStart = start;
+        }
+      }
+    }
+    // Baseline relief of the whole shaft (median of covered columns) to tell
+    // a real channel apart from an almost flat blade.
+    final samples = <double>[];
+    for (var x = minX + 1; x < maxX; x++) {
+      if (coverage[x] > 0) samples.add(smooth[x]);
+    }
+    samples.sort();
+    final baseline = samples.isEmpty ? 0.0 : samples[samples.length ~/ 2];
+    final hasRelief =
+        bestStart >= 0 && bestRelief >= 1.0 && bestRelief >= baseline * 1.35;
+
     // Pair persistent opposite-sign horizontal edge columns whose separation
-    // matches a thin groove.
-    final yStart = (g * 0.12).round();
-    final yEnd = (g * 0.88).round();
+    // matches the guide grooves that bound the channel.
     final edgeScore = List<double>.filled(g, 0);
     final edgeSign = List<double>.filled(g, 0);
+    final edgeYStart = (g * 0.12).round();
+    final edgeYEnd = (g * 0.88).round();
     var maxEdgeScore = 0.0;
     for (var x = math.max(minX + 1, 2); x <= math.min(maxX, g - 2); x++) {
       var maskedRows = 0;
       var strongRows = 0;
       var sumAbs = 0.0;
       var signSum = 0.0;
-      for (var y = yStart; y < yEnd; y++) {
+      for (var y = edgeYStart; y < edgeYEnd; y++) {
         final idx = y * g + x;
         if (m[idx] == 0 || m[idx - 1] == 0) continue;
         maskedRows++;
@@ -86,7 +208,8 @@ class DimpleBandDetector {
           signSum += diff;
         }
       }
-      if (maskedRows < (yEnd - yStart) * 0.35 || strongRows < 8) continue;
+      if (maskedRows < (edgeYEnd - edgeYStart) * 0.35 || strongRows < 8)
+        continue;
       final persistence = strongRows / maskedRows;
       final meanAbs = sumAbs / maskedRows;
       final signConsistency = signSum.abs() / (strongRows * 1.0);
@@ -143,18 +266,25 @@ class DimpleBandDetector {
       grooves.add((x: candidate.center, score: candidate.score));
       if (grooves.length >= 6) break;
     }
+    // Among pairs of grooves wide enough to be the channel walls, prefer the
+    // one whose interior carries the most relief (not merely the thinnest,
+    // highest-contrast lines).
     double? lineLeft;
     double? lineRight;
-    var bestPair = -1.0;
+    var bestPairScore = -1.0;
     for (var i = 0; i < grooves.length; i++) {
       for (var j = i + 1; j < grooves.length; j++) {
         final a = math.min(grooves[i].x, grooves[j].x);
         final b = math.max(grooves[i].x, grooves[j].x);
         final sep = b - a;
-        if (sep < faceWidth * 0.10 || sep > faceWidth * 0.55) continue;
-        final score = grooves[i].score + grooves[j].score;
-        if (score > bestPair) {
-          bestPair = score;
+        if (sep < faceWidth * 0.24 || sep > faceWidth * 0.55) continue;
+        final from = a.round().clamp(0, g - 1);
+        final to = b.round().clamp(0, g);
+        final interior = meanRelief(from, to);
+        if (hasRelief && interior < bestRelief * 0.60) continue;
+        final score = grooves[i].score + grooves[j].score + interior * 20.0;
+        if (score > bestPairScore) {
+          bestPairScore = score;
           lineLeft = a;
           lineRight = b;
         }
@@ -164,18 +294,28 @@ class DimpleBandDetector {
       return DimpleBand(
         left: lineLeft,
         right: lineRight,
-        fromLines: true,
+        source: DimpleBandSource.lines,
         faceWidthPx: faceWidth,
         minX: minX,
         maxX: maxX,
       );
     }
-    // The rectification centres the blade shaft at g/2.
+    if (hasRelief) {
+      return DimpleBand(
+        left: bestStart.toDouble(),
+        right: (bestStart + bandWidth).toDouble(),
+        source: DimpleBandSource.relief,
+        faceWidthPx: faceWidth,
+        minX: minX,
+        maxX: maxX,
+      );
+    }
+    // No reliable channel evidence: use a centred band relative to the shaft.
     final center = g / 2.0;
     return DimpleBand(
-      left: center - faceWidth * 0.16,
-      right: center + faceWidth * 0.16,
-      fromLines: false,
+      left: center - faceWidth * 0.20,
+      right: center + faceWidth * 0.20,
+      source: DimpleBandSource.fallback,
       faceWidthPx: faceWidth,
       minX: minX,
       maxX: maxX,
@@ -183,12 +323,12 @@ class DimpleBandDetector {
   }
 
   static DimpleBand _degenerate(int g) {
-    final half = g * 0.16;
+    final half = g * 0.20;
     return DimpleBand(
       left: g / 2.0 - half,
       right: g / 2.0 + half,
-      fromLines: false,
-      faceWidthPx: g * 0.32,
+      source: DimpleBandSource.fallback,
+      faceWidthPx: g * 0.40,
       minX: (g / 2.0 - half).round(),
       maxX: (g / 2.0 + half).round(),
     );

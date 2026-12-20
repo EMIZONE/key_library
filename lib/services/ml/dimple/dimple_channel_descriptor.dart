@@ -28,10 +28,10 @@ class DimpleChannelAnalysis {
 
 /// Dense channel descriptor for dimple keys.
 ///
-/// Instead of relying on individual dimple detections, the area between the
-/// two longitudinal guide lines is resampled into a narrow strip, its local
+/// Instead of relying on individual dimple detections, the dimple channel
+/// located by [DimpleBandDetector] is resampled into a narrow strip, its local
 /// contrast is equalised (CLAHE) and its gradient magnitude is pooled into a
-/// 16 × 48 grid. The centred, L2-normalised grid correlates the edge pattern
+/// 24 × 48 grid. The centred, L2-normalised grid correlates the edge pattern
 /// of the channel, which is far less sensitive to lighting changes, specular
 /// highlights and missed dimples than a list of detected centres.
 class DimpleChannelDescriptor {

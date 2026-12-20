@@ -28,6 +28,7 @@ class ReferenceMatcher {
     this.centroidWeight = 0.20,
     this.inlierTolerance = 0.15,
     this.similarityTransform,
+    this.useInlierConsensus = false,
   });
 
   final ProfileComparator comparator;
@@ -42,6 +43,14 @@ class ReferenceMatcher {
   /// Optional score calibration applied per reference and centroid before
   /// aggregation. Null keeps raw cosine similarity.
   final double Function(double)? similarityTransform;
+
+  /// When true (used by the dimple matcher), outlier references are kept out
+  /// of the whole score, not only out of the support average: if some
+  /// references fall outside [inlierTolerance] of the best one, the stored
+  /// centroid term (which such references pull away) is replaced by the mean
+  /// of the agreeing references whenever that consensus is higher. If none of
+  /// the other references agrees, the score stays at the best reference.
+  final bool useInlierConsensus;
 
   double _scoreOf(double raw) {
     final transform = similarityTransform;
@@ -115,22 +124,40 @@ class ReferenceMatcher {
     }
     final best = compared[0].similarity;
     final double support;
+    var centroidTerm = centroidScore;
     if (compared.length >= 3) {
       final inliers = compared
           .skip(1)
           .map((item) => item.similarity)
           .where((score) => score >= best - inlierTolerance)
           .toList(growable: false);
-      support = inliers.isEmpty
-          ? compared[1].similarity
-          : inliers.reduce((a, b) => a + b) / inliers.length;
+      if (useInlierConsensus) {
+        if (inliers.isEmpty) {
+          // Only the best reference agrees with the query; contradictory
+          // references (for example forced low-quality shots) must not drag
+          // the score down.
+          support = best;
+          centroidTerm = best;
+        } else {
+          final inlierSum = inliers.reduce((a, b) => a + b);
+          support = inlierSum / inliers.length;
+          if (inliers.length < compared.length - 1) {
+            final consensus = (best + inlierSum) / (inliers.length + 1);
+            if (consensus > centroidTerm) centroidTerm = consensus;
+          }
+        }
+      } else {
+        support = inliers.isEmpty
+            ? compared[1].similarity
+            : inliers.reduce((a, b) => a + b) / inliers.length;
+      }
     } else {
       support = compared[1].similarity;
     }
     final score =
         (best * bestReferenceWeight +
             support * secondReferenceWeight +
-            centroidScore * centroidWeight) /
+            centroidTerm * centroidWeight) /
         totalWeight;
     return ReferenceMatchResult(
       score: score.clamp(-1.0, 1.0),

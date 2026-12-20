@@ -21,17 +21,17 @@ class PipelineContract {
   static const int teethProfileColumns = 384;
   static const List<int> maskedBackgroundRgb = <int>[235, 235, 235];
 
-  // Dimple key (face pattern) pipeline. Uses the same 768-value storage
-  // format as a 16 × 48 gradient fingerprint of the rectified channel between
-  // the two longitudinal guide lines. Detected dimple circles are kept only
-  // for visual diagnostics and no longer drive the comparison.
-  static const String dimplePipelineId = 'key-dimple-v4.p1';
-  static const String dimplePreprocessingVersion = 'dimple-channel-gradient-v4';
-  static const int dimpleDimensions = 768;
-  static const int dimpleGridColumns = 16;
+  // Dimple key (face pattern) pipeline. 24 × 48 (1152 values) gradient
+  // fingerprint of the rectified channel around the dimple relief.
+  // Detected dimple circles are kept only for visual diagnostics and the
+  // capture gate; they do not drive the comparison.
+  static const String dimplePipelineId = 'key-dimple-v5.p1';
+  static const String dimplePreprocessingVersion = 'dimple-channel-gradient-v5';
+  static const int dimpleDimensions = 1152;
+  static const int dimpleGridColumns = 24;
   static const int dimpleGridRows = 48;
   static const int dimpleFaceSize = 512;
-  static const int dimpleStripWidth = 64;
+  static const int dimpleStripWidth = 96;
   static const int dimpleStripHeight = 256;
 }
 

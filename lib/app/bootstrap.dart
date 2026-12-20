@@ -83,6 +83,7 @@ class AppBootstrap {
       referenceMatcher: const ReferenceMatcher(
         comparator: DimpleComparator(),
         similarityTransform: dimpleSimilarity,
+        useInlierConsensus: true,
       ),
     );
     final dimpleEnrollKey = EnrollKey(

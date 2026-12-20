@@ -14,10 +14,12 @@ import 'package:offline_key_identifier/services/ml/pipeline_config.dart';
 
 import '../support/fakes.dart';
 
-List<double> _unit() => <double>[
+List<double> _unitOf(int dimensions) => <double>[
   1.0,
-  ...List<double>.filled(PipelineContract.dimensions - 1, 0.0),
+  ...List<double>.filled(dimensions - 1, 0.0),
 ];
+
+List<double> _unit() => _unitOf(PipelineContract.dimensions);
 
 AppDependencies _dependencies(FakeKeyProfileRepository repository) {
   final camera = FakeCameraCapture();
@@ -98,8 +100,11 @@ void main() {
         ),
         pipelineId: PipelineContract.dimplePipelineId,
         dimensions: PipelineContract.dimpleDimensions,
-        centroid: _unit(),
-        references: <List<double>>[_unit(), _unit()],
+        centroid: _unitOf(PipelineContract.dimpleDimensions),
+        references: <List<double>>[
+          _unitOf(PipelineContract.dimpleDimensions),
+          _unitOf(PipelineContract.dimpleDimensions),
+        ],
       );
       final controller = CatalogController(
         repository: repository,

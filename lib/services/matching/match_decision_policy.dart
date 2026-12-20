@@ -16,11 +16,14 @@ class MatchThresholds {
     minTopTwoMargin: 0.05,
   );
 
-  /// Provisional thresholds for the dimple-face pipeline, expressed on the
-  /// displayed (calibrated) scale of the channel descriptor. To be confirmed
-  /// with real dimple key captures.
+  /// Thresholds for the dimple-face pipeline, expressed on the displayed
+  /// (calibrated) scale of the channel descriptor. Set on 2026-12-20 from
+  /// real captures of four dimple keys: with the outlier-robust reference
+  /// scorer, the correct key scored 0.516-0.967 while closer margins stayed
+  /// below the ambiguity limit; revisit after the v5 band/resolution change
+  /// with fresh captures.
   static const MatchThresholds dimple = MatchThresholds(
-    minTopScore: 0.55,
+    minTopScore: 0.50,
     minTopTwoMargin: 0.06,
   );
 

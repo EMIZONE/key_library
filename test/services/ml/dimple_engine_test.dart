@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:offline_key_identifier/services/matching/dimple_comparator.dart';
+import 'package:offline_key_identifier/services/ml/dimple/dimple_band.dart';
 import 'package:offline_key_identifier/services/ml/dimple/dimple_channel_descriptor.dart';
 import 'package:offline_key_identifier/services/ml/dimple/dimple_engine.dart';
 
@@ -154,7 +155,10 @@ void main() {
     final a2 = DimpleEngine.descriptorFromFace(faceA.rgb, faceA.mask)!;
     final faceB = _face(patternB);
     final b = DimpleEngine.descriptorFromFace(faceB.rgb, faceB.mask)!;
-    expect(a.length, 16 * 48);
+    expect(
+      a.length,
+      DimpleChannelDescriptor.columns * DimpleChannelDescriptor.rows,
+    );
     expect(a.length, DimpleEngine.gridColumns * DimpleEngine.gridRows);
     expect(
       a.fold<double>(0, (sum, value) => sum + value * value),
@@ -164,8 +168,8 @@ void main() {
     expect(comparator.compare(a, a2).similarity, greaterThan(0.95));
 
     List<double> rotate180(List<double> source) {
-      const columns = 16;
-      const rows = 48;
+      const columns = DimpleChannelDescriptor.columns;
+      const rows = DimpleChannelDescriptor.rows;
       final out = List<double>.filled(source.length, 0);
       for (var y = 0; y < rows; y++) {
         for (var x = 0; x < columns; x++) {
@@ -217,7 +221,13 @@ void main() {
     expect(analysis2!.band.fromLines, isTrue);
     expect(analysis1.band.leftFraction, inInclusiveRange(0.20, 0.42));
     expect(analysis1.band.rightFraction, inInclusiveRange(0.58, 0.80));
-    expect(analysis1.enhancedStrip, hasLength(64 * 256));
+    expect(
+      analysis1.enhancedStrip,
+      hasLength(
+        DimpleChannelDescriptor.stripWidth *
+            DimpleChannelDescriptor.stripHeight,
+      ),
+    );
 
     const comparator = DimpleComparator();
     final same = comparator.compare(analysis1.descriptor, analysis2.descriptor);
@@ -237,8 +247,8 @@ void main() {
   test('comparator tolerates small grid shifts and 180° rotation', () {
     final faceA = _keyFace(dimples: _keyAPattern, seed: 4);
     final descriptor = DimpleEngine.descriptorFromFace(faceA.rgb, faceA.mask)!;
-    const columns = 16;
-    const rows = 48;
+    const columns = DimpleChannelDescriptor.columns;
+    const rows = DimpleChannelDescriptor.rows;
     List<double> shift(List<double> source, int dx, int dy) {
       final out = List<double>.filled(source.length, 0);
       for (var y = 0; y < rows; y++) {
@@ -343,13 +353,87 @@ void main() {
       result.mask!,
     );
     expect(descriptor, isNotNull);
-    expect(descriptor!.length, 768);
+    expect(
+      descriptor!.length,
+      DimpleChannelDescriptor.columns * DimpleChannelDescriptor.rows,
+    );
     final diagnostic = img.decodeJpg(result.diagnosticJpeg!)!;
     expect(diagnostic.height, DimpleEngine.faceSize);
     expect(
       diagnostic.width,
       DimpleEngine.faceSize * 2 + DimpleChannelDescriptor.stripWidth * 2,
     );
+  });
+
+  test(
+    'anchors the band on the relief channel when there are no guide lines',
+    () {
+      // Shaft with a dimple column on its right side and no longitudinal
+      // grooves: the band must follow the dimples, not the geometric centre.
+      final rgb = Uint8List(_size * _size * 3);
+      final mask = Uint8List(_size * _size);
+      final random = math.Random(11);
+      const column = <(int, int, double)>[
+        (212, 60, 10),
+        (212, 120, 9),
+        (212, 200, 11),
+        (212, 300, 9),
+      ];
+      for (var y = 0; y < _size; y++) {
+        for (var x = 0; x < _size; x++) {
+          final idx = y * _size + x;
+          var luma = 22.0 + random.nextDouble() * 4 - 2;
+          if (x >= 130 && x < 254) {
+            mask[idx] = 255;
+            luma = 135 + random.nextDouble() * 6 - 3;
+            for (final (cx, cy, r) in column) {
+              final dx = x - cx;
+              final dy = y - cy;
+              final d = math.sqrt(dx * dx + dy * dy);
+              if (d <= r) luma -= 58 * (1 - (d * d) / (r * r));
+            }
+          }
+          final v = luma.round().clamp(0, 255);
+          rgb[idx * 3] = v;
+          rgb[idx * 3 + 1] = v;
+          rgb[idx * 3 + 2] = v;
+        }
+      }
+      final band = DimpleBandDetector.detect(rgb, mask, _size);
+      expect(band.source, DimpleBandSource.relief);
+      expect(band.left, lessThanOrEqualTo(202));
+      expect(band.right, greaterThanOrEqualTo(222));
+      expect(
+        band.width,
+        closeTo(
+          band.faceWidthPx * DimpleBandDetector.reliefBandWidthFraction,
+          1.5,
+        ),
+      );
+    },
+  );
+
+  test('uses the centred fallback band on a featureless blade', () {
+    final rgb = Uint8List(_size * _size * 3);
+    final mask = Uint8List(_size * _size);
+    final random = math.Random(5);
+    for (var y = 0; y < _size; y++) {
+      for (var x = 0; x < _size; x++) {
+        final idx = y * _size + x;
+        var luma = 22.0;
+        if (x >= 130 && x < 254) {
+          mask[idx] = 255;
+          luma = 135 + random.nextDouble() * 2 - 1;
+        }
+        final v = luma.round().clamp(0, 255);
+        rgb[idx * 3] = v;
+        rgb[idx * 3 + 1] = v;
+        rgb[idx * 3 + 2] = v;
+      }
+    }
+    final band = DimpleBandDetector.detect(rgb, mask, _size);
+    expect(band.source, DimpleBandSource.fallback);
+    expect(band.center, closeTo(_size / 2, 1.0));
   });
 
   test('rejects a blank background without a key', () {

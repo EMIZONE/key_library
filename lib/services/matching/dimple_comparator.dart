@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 
+import '../ml/pipeline_config.dart';
 import 'profile_comparator.dart';
 
-/// Comparator for 16×48 dimple-channel descriptors.
+/// Comparator for 24×48 dimple-channel descriptors.
 ///
 /// Supports bounded translations on the grid (more along the key than across
 /// the channel) and a 180° in-plane rotation (the key may be placed tip-up or
@@ -12,8 +13,8 @@ class DimpleComparator extends ProfileComparator {
   const DimpleComparator({
     this.maxShiftX = 1,
     this.maxShiftY = 2,
-    this.columns = 16,
-    this.rows = 48,
+    this.columns = PipelineContract.dimpleGridColumns,
+    this.rows = PipelineContract.dimpleGridRows,
   });
 
   /// Maximum grid shift across the channel (columns).

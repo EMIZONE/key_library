@@ -164,6 +164,8 @@ class DimpleEngine {
         'band=${detection.bandLeftFraction.toStringAsFixed(2)}-'
         '${detection.bandRightFraction.toStringAsFixed(2)} '
         'bandFromLines=${detection.bandFromLines} '
+        'bandSource=${detection.bandSource.name} '
+        'bandPx=${channel.band.left.round()}-${channel.band.right.round()} '
         'edge=${channel.edgeEnergy.toStringAsFixed(2)} '
         'positions=${points.map((p) => '${p.u.toStringAsFixed(2)},${p.v.toStringAsFixed(2)}:${p.radiusFraction.toStringAsFixed(3)}').join('|')}',
       );
@@ -178,8 +180,8 @@ class DimpleEngine {
     );
   }
 
-  /// Builds the L2-normalised 16×48 channel descriptor from a rectified
-  /// face. Returns null when the channel has no usable detail.
+  /// Builds the L2-normalised channel descriptor (24×48 in v5) from a
+  /// rectified face. Returns null when the channel has no usable detail.
   static List<double>? descriptorFromFace(Uint8List rgb, Uint8List mask) {
     final face = math.sqrt(mask.length).round();
     if (face <= 0 ||
@@ -587,7 +589,8 @@ class DimpleEngine {
   }
 
   /// Diagnostic image: guide crop (left), rectified face with the detected
-  /// band lines and dimple circles (middle) and the contrast-equalised
+  /// channel band (cyan = paired grooves, lime = relief window, magenta =
+  /// fallback) and dimple circles (middle) and the contrast-equalised
   /// channel strip that actually feeds the descriptor (right).
   static Uint8List _buildDiagnostic(
     img.Image crop,
@@ -624,7 +627,14 @@ class DimpleEngine {
         );
       }
     }
-    // Band guide lines on the rectified face.
+    // Channel band on the rectified face, colour-coded by how it was found:
+    // cyan = paired guide lines, lime = strongest relief window, magenta =
+    // centred fallback.
+    final (int bandR, int bandG, int bandB) = switch (detection.band.source) {
+      DimpleBandSource.lines => (0, 220, 255),
+      DimpleBandSource.relief => (170, 255, 60),
+      DimpleBandSource.fallback => (255, 80, 220),
+    };
     final bandLeft = (size + detection.band.left.round()).clamp(
       size + 1,
       size * 2 - 2,
@@ -634,10 +644,22 @@ class DimpleEngine {
       size * 2 - 2,
     );
     for (var y = 0; y < size; y++) {
-      combined.setPixelRgb(bandLeft, y, 0, 220, 255);
-      combined.setPixelRgb(bandLeft + 1, y, 0, 160, 200);
-      combined.setPixelRgb(bandRight, y, 0, 220, 255);
-      combined.setPixelRgb(bandRight + 1, y, 0, 160, 200);
+      combined.setPixelRgb(bandLeft, y, bandR, bandG, bandB);
+      combined.setPixelRgb(
+        bandLeft + 1,
+        y,
+        (bandR * 0.75).round(),
+        (bandG * 0.75).round(),
+        (bandB * 0.75).round(),
+      );
+      combined.setPixelRgb(bandRight, y, bandR, bandG, bandB);
+      combined.setPixelRgb(
+        bandRight + 1,
+        y,
+        (bandR * 0.75).round(),
+        (bandG * 0.75).round(),
+        (bandB * 0.75).round(),
+      );
     }
     for (final point in points) {
       _drawCircle(
@@ -718,6 +740,7 @@ class DimpleDetectionResult {
   double get bandLeftFraction => band.leftFraction;
   double get bandRightFraction => band.rightFraction;
   bool get bandFromLines => band.fromLines;
+  DimpleBandSource get bandSource => band.source;
   double get faceWidthPx => band.faceWidthPx;
 }
 

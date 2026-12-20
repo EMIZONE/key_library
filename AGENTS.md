@@ -93,14 +93,18 @@ Toda la configuración en `lib/services/ml/pipeline_config.dart` y el cableado e
 - Umbrales: `MatchThresholds.provisional` (`minTopScore 0.60`, `minTopTwoMargin 0.05`); inscripción con similitud mínima `0.72`.
 - Reconoce llaves rotadas, invertidas, boca abajo y giradas de cara (flip). Usa dientes antes que cabeza/color/tamaño.
 
-### Puntos — `key-dimple-v4.p1` (Beta)
+### Puntos — `key-dimple-v5.p1` (Beta)
 
-- Preprocesado: `dimple-channel-gradient-v4`. Cara enderezada 512×512.
-- **No** depende de detectar círculos: `DimpleBandDetector` busca pares de bordes opuestos persistentes -> líneas-guía longitudinales (surcos); si falla, banda central de respaldo.
-- La franja entre guías (inset 6 % por lado) se remuestrea a 64×256, se pasa a luma, CLAHE (4×16 tiles, 64 bins, clip 2.0), magnitud de gradiente, pooling 16×48 = 768, recorte de atípicos `media + 2.5·std`, centrado y normalizado L2.
-- `DimpleComparator`: desplazamientos `maxShiftX=1`, `maxShiftY=2`, rotación 180°, **nunca** espeja la cara (solo se reconoce la cara inscrita).
-- `DimpleDetector` (círculos) se conserva solo para el overlay de “Detección” y el filtro de captura `noDimples`; no interviene en la comparación.
-- Calibración **provisional** (falta validar con fotos reales): `dimpleSimilarity` piso `0.10`, techo `0.80`; `MatchThresholds.dimple` `0.55 / 0.06`; inscripción dimple `0.35`. En sintético misma llave ~0.97 vs distinta ~0.36.
+- Preprocesado: `dimple-channel-gradient-v5`. Cara enderezada 512×512.
+- **No** depende de detectar círculos para comparar. `DimpleBandDetector` (`dimple_band.dart`) localiza el canal de puntos con un perfil lateral de relieve (media del gradiente horizontal de alta frecuencia por columna):
+  1. si encuentra dos surcos guía persistentes cuya separación es 0.24–0.55 del ancho de la hoja y su interior concentra ≥60 % del mejor relieve, usa la banda entre ellos (`DimpleBandSource.lines`);
+  2. si no, elige la ventana de ancho fijo `0.42 × ancho de hoja` con mayor relieve medio (`DimpleBandSource.relief`), que sigue la columna de puntos esté donde esté (también si la cara quedó enderezada al revés);
+  3. si el relieve no tiene estructura clara, banda centrada de respaldo `±0.20` del ancho (`DimpleBandSource.fallback`).
+- La franja de la banda (inset 6 % por lado) se remuestrea a 96×256, se pasa a luma, CLAHE (4×16 tiles, 64 bins, clip 2.0), magnitud de gradiente, pooling 24×48 = **1152** valores, recorte de atípicos `media + 2.5·std`, centrado y normalizado L2.
+- `DimpleComparator`: `columns=24`, `rows=48`, desplazamientos `maxShiftX=1`, `maxShiftY=2`, rotación 180°, **nunca** espeja la cara (solo se reconoce la cara inscrita).
+- `DimpleDetector` (círculos) se conserva para el overlay de “Detección” y el filtro de captura `noDimples`; los puntos detectados se restringen a la banda.
+- Puntuación de referencias: `ReferenceMatcher(useInlierConsensus: true)` para puntos. Con ≥3 referencias, las que quedan fuera de `best - 0.15` no solo se excluyen del apoyo: si hay outliers, el término de centroide se sustituye por la media de las referencias que sí coinciden (si es mayor); si ninguna otra coincide, la puntuación queda en la mejor referencia. Así las tomas forzadas con “Keep shot” de baja similitud no hunden a la llave correcta.
+- Calibración (20-dic-2026, 4 llaves reales): `dimpleSimilarity` piso `0.10`, techo `0.80`; `MatchThresholds.dimple` `0.50 / 0.06`; inscripción dimple `0.35`. En sintético misma llave ~0.97 vs distinta ~0.36.
 - Etiquetas UI: “Puntos · Beta” / “Dimples · Beta”.
 
 ### Diagnóstico y evaluación
@@ -131,8 +135,8 @@ Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico est
 
 ## Estado y pendientes
 
-- Publicado hasta **v0.28.2+34** (el tag `v0.28.2` apunta al commit de release; después solo hay commits de documentación/guía en `main`). `flutter analyze` limpio; 188 pruebas en verde.
-- **Reconocimiento de puntos (datos reales del 20-dic, 4 llaves v4: puntos 13, 11, 15, 25):** top-1 correcto en 4/4 escaneos, pero 2 con puntaje bajo: “puntos 11” 0.967 (Mejor coincidencia), “puntos 25” 0.696 (Mejor coincidencia, segunda “puntos 11” a 0.581), “puntos 13” 0.517 (Sugerencias ordenadas, bajo el umbral 0.55), “puntos 15” 0.491 (Coincidencias posibles, ambiguo). Causas principales: (1) la banda de `[KeyDimple]` casi siempre cae al respaldo central `bandFromLines=false` (0.43–0.75) o salta a un extremo (0.64–1.00, 0.73–1.00) -> franja inestable entre tomas; (2) referencias forzadas con “Keep shot” de similitud ~0.16–0.20 en puntos 15 y 25 (health `lowPairs` 6/10 y 4/10) que hunden el promedio; (3) solapamiento entre llaves: pares de referencias de llaves distintas llegan a coseno crudo 0.606 (puntos 11 vs 25, ~72 % mostrado) frente a misma llave 0.675–0.906 (p13), 0.528–0.870 (p11), 0.08–0.79 (p15), 0.12–0.74 (p25). Plan acordado para v5: anclar la franja en la **línea profunda** del canal, subir resolución lateral (rejilla 24×48, franja 96×256, dimensiones 1152), marcar el ancla en el diagnóstico, registrar puntajes de líneas en `[KeyDimple]` y recalibrar con `tool/dimple_eval.dart`. Además: ponderar mejor las referencias (ignorar/dar menos peso a referencias outlier) y no permitir “Keep shot” con similitud tan baja sin aviso fuerte.
+- Publicado hasta **v0.28.2+34** (el tag `v0.28.2` apunta al commit de release; después solo hay commits de documentación, guía y mejoras de puntos en `main`). `flutter analyze` limpio; 193 pruebas en verde.
+- **Reconocimiento de puntos (datos reales del 20-dic, 4 llaves v4: puntos 13, 11, 15, 25):** top-1 correcto en 4/4 escaneos, pero 2 con puntaje bajo: “puntos 11” 0.967 (Mejor coincidencia), “puntos 25” 0.696 (Mejor coincidencia, segunda “puntos 11” a 0.581), “puntos 13” 0.517 (Sugerencias ordenadas, bajo el umbral 0.55), “puntos 15” 0.491 (Coincidencias posibles, ambiguo). Causas principales: (1) la banda de `[KeyDimple]` casi siempre cae al respaldo central `bandFromLines=false` (0.43–0.75) o salta a un extremo (0.64–1.00, 0.73–1.00) -> franja inestable entre tomas; (2) referencias forzadas con “Keep shot” de similitud ~0.16–0.20 en puntos 15 y 25 (health `lowPairs` 6/10 y 4/10) que hunden el promedio; (3) solapamiento entre llaves: pares de referencias de llaves distintas llegan a coseno crudo 0.606 (puntos 11 vs 25, ~72 % mostrado) frente a misma llave 0.675–0.906 (p13), 0.528–0.870 (p11), 0.08–0.79 (p15), 0.12–0.74 (p25). **v5 implementado (20-dic, `key-dimple-v5.p1`):** banda por relieve del canal (`lines`/`relief`/`fallback`, colores cian/lima/magenta en Detección, `bandSource` y `bandPx` en `[KeyDimple]`), rejilla 24×48 = 1152, franja 96×256, puntuación robusta de referencias (`useInlierConsensus`) y umbral dimple `0.50 / 0.06`. Las llaves inscritas con v4 piden re-inscripción. **Pendiente:** re-inscribir las 4 llaves en el S24 con v5, repetir los escaneos, jalar BD/log y confirmar separación y umbrales reales; si hace falta, afinar `reliefBandWidthFraction` o `dimpleSimilarity`. También pendiente: no permitir “Keep shot” con similitud tan baja sin aviso fuerte.
 - **Play Store:** bloqueado. `android/app/build.gradle.kts` aún firma release con la clave **debug**. Faltan keystore de subida + `key.properties`, icono adaptativo/splash, política de privacidad, formulario Data Safety, capturas/feature graphic/textos, AAB firmado y prueba cerrada (12 testers/14 días si la cuenta es nueva).
 - Opcional: crear GitHub Releases por tag con `gh` adjuntando APK/AAB.
 - No hay README ni CHANGELOG en la raíz; `docs/PUBLISHING.md` documenta publicación.
@@ -261,7 +265,7 @@ Formato: `<timestamp UTC> [KeyXxx] campo=valor ...`. Valores como `null` en Dart
   - `candidate accepted: first reference` (primera toma).
   - `save rejected: forceSave=...` / `save accepted: forceSave=...` al persistir. Un `save rejected` tras capturas aceptadas no debe borrarlas.
 - `[KeyDimple]` — pipeline de puntos:
-  - Éxito: `points=N faceAspect=... widthPx=... band=<izq>-<der> bandFromLines=<bool> edge=... positions=u,v:radio|...`. `band` son fracciones 0–1 del ancho de la cara; `bandFromLines=false` significa que no encontró dos guías fiables y usó la banda central de respaldo (señal típica de banda inestable); `edge` es la energía media de gradiente (si es muy baja el canal no tiene relieve); `positions` son los círculos detectados en coordenadas normalizadas `u` (a lo ancho), `v` (a lo largo) y radio fraccional, solo diagnóstico.
+  - Éxito: `points=N faceAspect=... widthPx=... band=<izq>-<der> bandFromLines=<bool> bandSource=<lines|relief|fallback> bandPx=<izq>-<der> edge=... positions=u,v:radio|...`. `band` son fracciones 0–1 del ancho de la cara; `bandSource` dice cómo se eligió la banda: `lines` = par de surcos guía, `relief` = ventana de mayor relieve (canal de puntos), `fallback` = banda centrada sin evidencia; `bandPx` son los píxeles en la cara de 512; `edge` es la energía media de gradiente (si es muy baja el canal no tiene relieve); `positions` son los círculos detectados en coordenadas normalizadas `u` (a lo ancho), `v` (a lo largo) y radio fraccional, solo diagnóstico.
   - Fallos: `segmentation failed: no blade` (`keyNotFound`), `rectification failed`, `rectify: shaft widths empty`, `rectify: invalid shaftWidth=...`, `rectify: low mask coverage X/Y`, `channel analysis failed`. Sin círculos -> issue `noDimples` (no llega a log).
 
 ### 6. Guía rápida: síntoma -> qué mirar
@@ -273,7 +277,7 @@ Formato: `<timestamp UTC> [KeyXxx] campo=valor ...`. Valores como `null` en Dart
 | La llave correcta queda 2.ª con diferencia pequeña | `topRefScores` de ambas y sus imágenes de Detección | Una referencia mala de la llave correcta o una referencia muy parecida de otra llave |
 | Toma rechazada al inscribir | `[KeyEnroll] candidate rejected: issue=... agreeing=...` | La nueva toma no coincide con las ya aceptadas; repetir con ángulo/pose similar o usar “Keep shot” si es deliberado |
 | Se pierden capturas ya aceptadas al fallar el guardado | `[KeyEnroll] save rejected` y la lista de referencias | Bug: debe conservarse lo aceptado; revisar `enroll_controller.dart` |
-| Puntos: reconocimiento inestable o banda dudosa | `[KeyDimple] band=... bandFromLines=... edge=...` + panel central/izquierdo del diagnóstico | `bandFromLines=false`, franja demasiado angosta o círculos concentrados en una sola guía |
+| Puntos: reconocimiento inestable o banda dudosa | `[KeyDimple] band=... bandSource=... bandPx=... edge=...` + panel central del diagnóstico | `bandSource=fallback` (sin evidencia de canal), banda que no cubre la columna de puntos o energía `edge` muy baja |
 | Puntos: “no se detectaron puntos” | Imagen de Detección y círculos | `DimpleDetector` no encontró círculos (filtro `noDimples`); no afecta al descriptor si se relaja/omite el filtro, pero hoy bloquea la captura |
 | Lentitud o calor | `[KeyPerf] total=...`, `overlay=...` | Resolución de hoja/overlay; recortar trabajo en el isolate, no en la UI |
 | “Pide re-inscripción” tras actualizar | `pipeline_id` en `profile_embeddings` vs `PipelineContract` | Cambió la versión del pipeline; es esperado: re-inscribir la llave |
@@ -281,7 +285,7 @@ Formato: `<timestamp UTC> [KeyXxx] campo=valor ...`. Valores como `null` en Dart
 ### 7. Imágenes de diagnóstico: cómo leerlas
 
 - **Dientes:** overlay con la máscara, la ventana de hoja y los puntos de borde; sirve para ver si la hoja está completa, centrada y con dientes nítidos.
-- **Puntos (768×512):** panel izquierdo = recorte guiado; centro = cara enderezada 512×512 con dos líneas cian (banda detectada) y círculos verdes (puntos); derecho = tira CLAHE 64×256 ampliada ×2 a gris (la “foto larga en blanco y negro” del canal profundo, que es lo que compara v4). Si las líneas cian no abrazan el canal entre guías, o la tira se ve plana/ruidosa, el descriptor no puede distinguir bien.
+- **Puntos (832×512 en v5):** panel izquierdo = recorte guiado; centro = cara enderezada 512×512 con la banda del canal y círculos verdes (puntos); derecho = tira CLAHE 96×256 ampliada ×2 a gris (la “foto larga en blanco y negro” del canal, que es lo que compara v5). Color de la banda: **cian** = surcos guía emparejados, **lima** = ventana de mayor relieve, **magenta** = respaldo centrado. Si la tira se ve plana/ruidosa o la banda no cubre la columna de puntos, el descriptor no puede distinguir bien.
 - Se pueden ver sin PC en el perfil de la llave (referencia -> “Detección”) y en el historial de escaneos (“Detección”), o extraer de la BD/`.klbak` como se explicó arriba.
 
 ### 8. Evaluación offline y reglas de análisis
