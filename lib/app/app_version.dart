@@ -6,8 +6,8 @@
 class AppVersion {
   const AppVersion._();
 
-  static const String name = '0.28.0';
-  static const int buildNumber = 32;
+  static const String name = '0.28.1';
+  static const int buildNumber = 33;
 
   /// Compact form shown on the catalog and help screens.
   static const String display = 'v$name ($buildNumber)';

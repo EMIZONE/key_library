@@ -29,15 +29,11 @@ void keyMlWorkerMain(List<Object?> args) {
     }
   };
 
-  // The active pipeline builds its descriptor deterministically from teeth
-  // geometry. No LiteRT interpreter is created or required here; the bundled
-  // neural model is validated separately by its asset contract tests and can
-  // be reintroduced as an explicit engine choice later.
+  // Both active pipelines build their descriptors deterministically from key
+  // geometry, so the worker is ready as soon as its port is open.
   mainSendPort.send(<String, Object?>{
     'type': 'ready',
     'sendPort': workerPort.sendPort,
-    'modelAvailable': true,
-    'modelError': null,
   });
 
   workerPort.listen((Object? raw) async {

@@ -46,23 +46,13 @@ class WorkerDimpleEmbeddingExtractor implements EmbeddingExtractor {
   int get dimensions => PipelineContract.dimpleDimensions;
 
   @override
-  Future<void> initialize() async {
-    final result = await _client.initialize();
-    if (!result.modelAvailable) {
-      throw ModelUnavailableException(
-        result.modelError ?? 'The bundled embedding model is unavailable.',
-      );
-    }
-  }
+  Future<void> initialize() => _client.initialize();
 
   @override
   Future<List<double>> embed(ProcessedKeyImage image) async {
     try {
       return await _client.embedDimple(image);
     } on WorkerException catch (error) {
-      if (error.isModelUnavailable) {
-        throw ModelUnavailableException(error.message);
-      }
       throw StateError(error.message);
     }
   }

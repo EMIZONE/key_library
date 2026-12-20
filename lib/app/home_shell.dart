@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../features/catalog/catalog_screen.dart';
 import '../features/identify/identify_screen.dart';

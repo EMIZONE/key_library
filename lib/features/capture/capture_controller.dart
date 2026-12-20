@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -10,7 +9,6 @@ import '../../domain/ports/camera_capture.dart';
 import '../../domain/ports/embedding_extractor.dart';
 import '../../domain/ports/image_preprocessor.dart';
 import '../../services/camera/preview_quality_analyzer.dart';
-import '../../services/ml/worker_protocol.dart';
 import 'camera_feedback.dart';
 
 class CapturedKeyResult {
@@ -97,6 +95,8 @@ class CaptureController extends ChangeNotifier {
   CaptureRegion? _captureRegion;
   DateTime _lastAnalysisAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _cooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  // Cancelled in start(), suspend() and dispose().
+  // ignore: cancel_subscriptions
   StreamSubscription<RawPreviewFrame>? _frameSubscription;
   Future<void>? _modelFuture;
 
@@ -331,17 +331,12 @@ class CaptureController extends ChangeNotifier {
       await _extractor.initialize();
       if (_disposed) return;
       _modelState = ModelLoadState.available;
-      _log('model initialization ready');
-    } on ModelUnavailableException catch (error) {
-      if (_disposed) return;
-      _modelState = ModelLoadState.unavailable;
-      _modelError = error.message;
-      _log('model initialization rejected: ${error.message}');
+      _log('scanner initialization ready');
     } on Object catch (error) {
       if (_disposed) return;
       _modelState = ModelLoadState.unavailable;
       _modelError = error.toString();
-      _log('model initialization failed: $error');
+      _log('scanner initialization failed: $error');
     }
     notifyListeners();
   }
@@ -537,21 +532,6 @@ class CaptureController extends ChangeNotifier {
       List<double> embedding;
       try {
         embedding = await _extractor.embed(outcome.image);
-      } on ModelUnavailableException catch (error) {
-        _log(
-          'shot $attempt model unavailable at ${total.elapsedMilliseconds}ms: '
-          '${error.message}',
-        );
-        if (generation == _captureGeneration && !_disposed) {
-          _modelState = ModelLoadState.unavailable;
-          _modelError = error.message;
-          _quality = const CaptureQuality(<CaptureIssue>[
-            CaptureIssue.modelUnavailable,
-          ]);
-          _shotFailure = _quality;
-        }
-        outcomeLabel = 'modelUnavailable';
-        return;
       } on Object catch (error) {
         _log(
           'shot $attempt embedding failed at ${total.elapsedMilliseconds}ms: '

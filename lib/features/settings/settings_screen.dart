@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app_dependencies.dart';
@@ -10,6 +10,7 @@ import '../../app/app_version.dart';
 import '../../app/settings_controller.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/backup/backup_service.dart';
+import '../../services/debug_log.dart';
 import '../../services/security/app_lock_service.dart';
 import '../lock/lock_screen.dart';
 
@@ -45,6 +46,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _biometricAvailable = false;
   bool _hasPin = false;
   bool _busy = false;
+  int _versionTaps = 0;
+
+  /// Hidden diagnostics switch: seven taps on the version entry toggle the
+  /// rotating diagnostic log in release builds.
+  void _onVersionTap() {
+    final s = AppStrings.of(context);
+    if (kDebugMode) {
+      _showMessage(s.t('Diagnóstico activo en desarrollo'));
+      return;
+    }
+    _versionTaps++;
+    if (_versionTaps < 7) return;
+    _versionTaps = 0;
+    final enabled = DebugLog.togglePersistent();
+    _showMessage(
+      s.t(enabled ? 'Diagnóstico activado' : 'Diagnóstico desactivado'),
+    );
+  }
 
   BackupService get _backup => BackupService(
     repository: widget.dependencies.repository,
@@ -518,6 +537,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _SectionTitle(title: s.t('Acerca de')),
               Card(
                 child: ListTile(
+                  key: const ValueKey<String>('settings-version'),
                   leading: const Icon(Icons.info_outline),
                   title: const Text('Key Library'),
                   subtitle: Text(
@@ -526,6 +546,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       <String, Object?>{'version': AppVersion.display},
                     ),
                   ),
+                  onTap: _onVersionTap,
                 ),
               ),
             ],

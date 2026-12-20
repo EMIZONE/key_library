@@ -150,9 +150,6 @@ CameraFeedback feedbackForIssue(CaptureIssue issue, {String? details}) {
     case CaptureIssue.cameraUnavailable:
     case CaptureIssue.permissionDenied:
     case CaptureIssue.permissionRestricted:
-    case CaptureIssue.matNotFound:
-    case CaptureIssue.matDegenerate:
-    case CaptureIssue.matClipped:
     case CaptureIssue.modelUnavailable:
       return CameraFeedback(
         state: CameraFeedbackState.error,

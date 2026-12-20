@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_key_identifier/domain/models/reference_library_item.dart';
 import 'package:offline_key_identifier/features/catalog/reference_library_view.dart';

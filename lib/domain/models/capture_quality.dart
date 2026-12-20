@@ -7,9 +7,6 @@ enum CaptureIssue {
   tooDark,
   overexposed,
   glare,
-  matNotFound,
-  matDegenerate,
-  matClipped,
   keyNotFound,
   keyClipped,
   multipleKeys,
@@ -56,12 +53,6 @@ class CaptureQuality {
         return 'La imagen está sobreexpuesta. Aléjate de la luz directa o baja el brillo.';
       case CaptureIssue.glare:
         return 'Un reflejo tapa parte de la llave o de la superficie. Inclina un poco el teléfono o tapa la fuente de luz.';
-      case CaptureIssue.matNotFound:
-        return 'No se encontraron las cuatro marcas negras de las esquinas del tapete impreso. Imprime el tapete A4 al 100 %, coloca la llave encima y encuadra el tapete completo.';
-      case CaptureIssue.matDegenerate:
-        return 'Las esquinas del tapete impreso se ven deformadas. Alisa el tapete y fotografíalo más desde arriba.';
-      case CaptureIssue.matClipped:
-        return 'El tapete está recortado o demasiado inclinado. Aléjate para que se vean las cuatro marcas negras de las esquinas del tapete A4.';
       case CaptureIssue.keyNotFound:
         return 'No se encontró ninguna pala dentro de la guía. Sujeta o coloca la llave para que la pala contraste con el fondo, no tapes los dientes con los dedos e inténtalo de nuevo.';
       case CaptureIssue.keyClipped:

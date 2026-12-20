@@ -195,7 +195,7 @@ class KeySegmenter {
     final y1 = (height * (1 - insetFraction)).round().clamp(y0 + 1, height - 1);
     final regionPixels = (x1 - x0 + 1) * (y1 - y0 + 1);
     if (regionPixels <= 0) {
-      return const SegmentationFailure(CaptureIssue.matDegenerate);
+      return const SegmentationFailure(CaptureIssue.keyNotFound);
     }
 
     final background = _buildBackgroundPalette(

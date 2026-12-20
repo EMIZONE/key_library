@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/keyring.dart';
 import '../../services/matching/enrollment_policy.dart';

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app_dependencies.dart';
@@ -1004,7 +1004,7 @@ class _KeyList extends StatelessWidget {
 
   Widget? _subtitle(KeyProfile profile, AppStrings s) {
     final parts = <String>[
-      if (profile.keyType == KeyType.dimple) s.t('Puntos'),
+      if (profile.keyType == KeyType.dimple) s.t('Puntos · Beta'),
       if (profile.manufacturer != null && profile.manufacturer!.isNotEmpty)
         profile.manufacturer!,
       if (profile.notes.trim().isNotEmpty) profile.notes.trim(),

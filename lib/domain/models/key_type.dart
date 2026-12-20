@@ -1,7 +1,7 @@
 /// Kind of key geometry the app can catalog.
 enum KeyType {
   teeth('Dientes', 'Teeth'),
-  dimple('Puntos', 'Dimples');
+  dimple('Puntos · Beta', 'Dimples · Beta');
 
   const KeyType(this.labelEs, this.labelEn);
 

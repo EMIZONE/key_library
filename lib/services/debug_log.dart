@@ -26,14 +26,56 @@ class DebugLog {
   int _size = 0;
   bool _closed = false;
 
+  static const String _markerFileName = '.key_library_diagnostics_enabled';
+
   static DebugLog? _installed;
   static DebugPrintCallback? _previousDebugPrint;
+  static Directory? _defaultDirectory;
 
   static DebugLog? get current => _installed;
 
   File get file => File('${directory.path}${Platform.pathSeparator}$fileName');
 
   File get rotatedFile => File('${file.path}.1');
+
+  /// Remembers where diagnostics should be written when enabled later from
+  /// the hidden Settings toggle.
+  static void configureDefaultDirectory(Directory directory) {
+    _defaultDirectory = directory;
+  }
+
+  /// Whether persistent diagnostics were enabled from Settings.
+  static bool get isPersistentlyEnabled {
+    final directory = _defaultDirectory;
+    if (directory == null) return false;
+    return File(
+      '${directory.path}${Platform.pathSeparator}$_markerFileName',
+    ).existsSync();
+  }
+
+  /// Toggles persistent diagnostics and installs or removes the file sink.
+  /// Returns whether diagnostics are now enabled.
+  static bool togglePersistent() {
+    final directory = _defaultDirectory;
+    if (directory == null) return false;
+    final marker = File(
+      '${directory.path}${Platform.pathSeparator}$_markerFileName',
+    );
+    final enable = !marker.existsSync();
+    try {
+      if (enable) {
+        directory.createSync(recursive: true);
+        marker.writeAsStringSync('1');
+        install(directory: directory);
+      } else {
+        if (marker.existsSync()) marker.deleteSync();
+        detach();
+      }
+    } on Object {
+      return _installed != null;
+    }
+    return enable;
+  }
 
   /// Routes `debugPrint` messages that start with `[Key` into a rotating file.
   /// Returns the installed sink; [detach] restores the previous printer.

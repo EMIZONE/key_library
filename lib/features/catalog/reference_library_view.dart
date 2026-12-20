@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/reference_library_item.dart';
 import '../../domain/models/teeth_profile.dart';

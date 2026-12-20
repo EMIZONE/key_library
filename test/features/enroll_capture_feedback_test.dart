@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_key_identifier/app/app_dependencies.dart';
 import 'package:offline_key_identifier/domain/models/capture_quality.dart';

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
 import '../../domain/models/capture_quality.dart';
@@ -471,7 +471,7 @@ class _EnrollTypeSelector extends StatelessWidget {
               border: Border.all(color: Colors.white54),
             ),
             child: Text(
-              s.t(type == KeyType.dimple ? 'Puntos' : 'Dientes'),
+              s.t(type == KeyType.dimple ? 'Puntos · Beta' : 'Dientes'),
               style: TextStyle(
                 color: active ? Colors.black : Colors.white,
                 fontWeight: FontWeight.w600,

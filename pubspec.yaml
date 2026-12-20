@@ -1,16 +1,17 @@
 name: offline_key_identifier
 publish_to: 'none'
-version: 0.28.0+32
+version: 0.28.1+33
 environment:
   sdk: '>=3.12.0 <4.0.0'
-  flutter: '>=3.44.0'
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: 1.14.0
+  cupertino_ui: 1.1.8
   camera: 0.12.2
   drift: 2.36.0
-  flutter_litert: 4.5.0
   image: 4.13.1
   path: 1.9.1
   sqflite: 2.4.8
@@ -33,7 +34,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/models/key_embedding_v1.tflite
-    - assets/models/key_embedding_v1.json
-    - assets/mat/key_mat_template_a4.svg

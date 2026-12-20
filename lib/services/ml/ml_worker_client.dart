@@ -18,34 +18,26 @@ class MlWorkerClient {
   ReceivePort? _receivePort;
   Isolate? _isolate;
   SendPort? _workerSendPort;
-  Future<MlWorkerStartResult>? _startFuture;
+  Future<void>? _startFuture;
   Future<void> _queue = Future<void>.value();
   final Map<int, Completer<Map<String, Object?>>> _pending =
       <int, Completer<Map<String, Object?>>>{};
   int _nextRequestId = 1;
-  bool _modelAvailable = false;
-  String? _modelError;
   bool _disposed = false;
 
-  bool get modelAvailable => _modelAvailable;
+  Future<void> initialize() => _ensureStarted();
 
-  String? get modelError => _modelError;
-
-  Future<MlWorkerStartResult> initialize() => _ensureStarted();
-
-  Future<MlWorkerStartResult> _ensureStarted() {
+  Future<void> _ensureStarted() {
     if (_disposed) {
-      return Future<MlWorkerStartResult>.error(
-        StateError('ML worker has been disposed.'),
-      );
+      return Future<void>.error(StateError('ML worker has been disposed.'));
     }
     return _startFuture ??= _startWorker();
   }
 
-  Future<MlWorkerStartResult> _startWorker() async {
+  Future<void> _startWorker() async {
     final receivePort = ReceivePort();
     _receivePort = receivePort;
-    final ready = Completer<MlWorkerStartResult>();
+    final ready = Completer<void>();
     receivePort.listen((Object? message) {
       _handleMessage(message, ready);
     });
@@ -53,23 +45,13 @@ class MlWorkerClient {
     try {
       _isolate = await Isolate.spawn(
         keyMlWorkerMain,
-        <Object?>[
-          receivePort.sendPort,
-          <String, Object?>{
-            'engine': 'teethGeometry',
-            'inputSize': PipelineContract.inputSize,
-            'dimensions': PipelineContract.dimensions,
-          },
-        ],
+        <Object?>[receivePort.sendPort],
         debugName: 'key_library_ml_worker',
         errorsAreFatal: false,
         onError: receivePort.sendPort,
         onExit: receivePort.sendPort,
       );
-      final result = await ready.future;
-      _modelAvailable = result.modelAvailable;
-      _modelError = result.modelError;
-      return result;
+      await ready.future;
     } on Object {
       _startFuture = null;
       _isolate?.kill(priority: Isolate.immediate);
@@ -81,7 +63,7 @@ class MlWorkerClient {
     }
   }
 
-  void _handleMessage(Object? raw, Completer<MlWorkerStartResult> ready) {
+  void _handleMessage(Object? raw, Completer<void> ready) {
     if (raw == null) {
       final error = StateError('ML worker exited unexpectedly.');
       if (!ready.isCompleted) ready.completeError(error);
@@ -104,13 +86,7 @@ class MlWorkerClient {
     }
     if (message['type'] == 'ready') {
       _workerSendPort = message['sendPort'] as SendPort?;
-      final result = MlWorkerStartResult(
-        modelAvailable: message['modelAvailable'] == true,
-        modelError: message['modelError'] as String?,
-      );
-      _modelAvailable = result.modelAvailable;
-      _modelError = result.modelError;
-      if (!ready.isCompleted) ready.complete(result);
+      if (!ready.isCompleted) ready.complete();
       return;
     }
     final id = message['id'];

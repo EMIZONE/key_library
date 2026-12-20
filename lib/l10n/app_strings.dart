@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Minimal two-language localizer. Spanish source strings are used as keys and
 /// returned as-is for Spanish; English lookups fall back to Spanish when a
@@ -343,7 +343,11 @@ const Map<String, String> _en = <String, String>{
   'Has bloqueado el acceso': 'Access locked',
   'Desbloquea Key Library': 'Unlock Key Library',
   'Puntos': 'Dimples',
+  'Puntos · Beta': 'Dimples · Beta',
   'Dientes': 'Teeth',
+  'Diagnóstico activo en desarrollo': 'Diagnostics active in development',
+  'Diagnóstico activado': 'Diagnostics enabled',
+  'Diagnóstico desactivado': 'Diagnostics disabled',
   'Tipo': 'Type',
   'Identificar llave de puntos': 'Identify dimple key',
   'Capturar llave de puntos': 'Capture dimple key',

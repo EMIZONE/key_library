@@ -3,35 +3,14 @@ import 'dart:typed_data';
 import '../../domain/models/capture_quality.dart';
 import '../../domain/models/processed_key_image.dart';
 
-class ModelUnavailableException implements Exception {
-  const ModelUnavailableException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => 'ModelUnavailableException: $message';
-}
-
 class WorkerException implements Exception {
   const WorkerException(this.code, this.message);
 
   final String code;
   final String message;
 
-  bool get isModelUnavailable => code == 'modelUnavailable';
-
   @override
   String toString() => 'WorkerException($code): $message';
-}
-
-class MlWorkerStartResult {
-  const MlWorkerStartResult({
-    required this.modelAvailable,
-    required this.modelError,
-  });
-
-  final bool modelAvailable;
-  final String? modelError;
 }
 
 class PreprocessWorkerResult {

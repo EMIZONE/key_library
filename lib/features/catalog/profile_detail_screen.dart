@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
 import '../../domain/models/key_profile.dart';
@@ -397,7 +397,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                         _InfoRow(
                           label: 'Tipo',
                           value: profile.keyType == KeyType.dimple
-                              ? 'Puntos'
+                              ? 'Puntos · Beta'
                               : 'Dientes',
                         ),
                         const SizedBox(height: 12),

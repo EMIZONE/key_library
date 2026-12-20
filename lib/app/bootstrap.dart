@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 import '../../data/repositories/capture_temp_cleanup.dart';
@@ -31,8 +32,11 @@ class AppBootstrap {
   static Future<AppDependencies> create() async {
     await CaptureTempCleanup().sweep();
     try {
-      final databaseDirectory = await sqflite.getDatabasesPath();
-      DebugLog.install(directory: Directory(databaseDirectory));
+      final directory = Directory(await sqflite.getDatabasesPath());
+      DebugLog.configureDefaultDirectory(directory);
+      if (kDebugMode || DebugLog.isPersistentlyEnabled) {
+        DebugLog.install(directory: directory);
+      }
     } on Object {
       // Diagnostics are optional and must never block startup.
     }
