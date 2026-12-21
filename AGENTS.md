@@ -134,6 +134,13 @@ Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico est
 - Añadir/actualizar pruebas en `test/` junto al área tocada; `flutter analyze` limpio y `flutter test` verde antes de publicar.
 - No commitear `key.properties`, `*.jks`, `*.keystore`, `samples/`, `build/`, APK/AAB (ya en `.gitignore`).
 
+## Subir cambios a GitHub (obligatorio)
+
+- **Cada vez que se hagan cambios, hay que subirlos a GitHub al terminar**, sin esperar a que el usuario lo pida.
+- Hacer commit en `main` con un mensaje que resuma brevemente los cambios realizados (qué se cambió y por qué) y ejecutar `git push origin main`.
+- Para releases usar `.\tool\release.ps1 -Version X.Y.Z -Apk` (o sin `-Apk` para AAB): además del commit y el push, hace el bump de versión y crea el tag `vX.Y.Z`. No redirigir su salida con `2>&1` en PowerShell 5 (el aviso de CRLF de git se interpreta como error y corta el script).
+- Antes de terminar, comprobar que el árbol queda limpio (`git status`) y que `main` local y `origin/main` coinciden.
+
 ## Estado y pendientes
 
 - Publicado hasta **v0.28.2+34** (el tag `v0.28.2` apunta al commit de release; después solo hay commits de documentación, guía y mejoras de puntos en `main`). `flutter analyze` limpio; 196 pruebas en verde.
