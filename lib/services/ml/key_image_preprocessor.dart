@@ -103,6 +103,13 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       debugPrint(
         '[KeySeg] clusters=${segmented.background.clusters.length} '
         'toneGain=${tone.gain.toStringAsFixed(2)} '
+        'bgRms=${segmented.backgroundResidual.toStringAsFixed(2)} '
+        'bgTexture=${segmented.backgroundTexture.toStringAsFixed(2)} '
+        'ringFit=${segmented.backgroundInliers.toStringAsFixed(2)} '
+        'ringBg=${segmented.backgroundCoverage.toStringAsFixed(2)} '
+        'lumaTol=${segmented.lumaTolerance.toStringAsFixed(0)} '
+        'colorTol=${segmented.colorTolerance.toStringAsFixed(0)} '
+        'grown=${segmented.grownFraction.toStringAsFixed(3)} '
         'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
         'components=${segmented.components.length} '
         'selectedArea=${segmented.selectedArea} '
@@ -876,7 +883,9 @@ class KeyImagePreprocessor implements ImagePreprocessor {
               (g * toneGain + toneOffset).round().clamp(0, 255),
               (b * toneGain + toneOffset).round().clamp(0, 255),
             );
-            if (backgroundModel.isForeground(
+            if (backgroundModel.isForegroundAt(
+                  sgx,
+                  sgy,
                   adjusted.r,
                   adjusted.g,
                   adjusted.b,
@@ -964,13 +973,25 @@ class KeyImagePreprocessor implements ImagePreprocessor {
             guideSize - 1,
           );
           final index = (gy * guideSize + gx) * 3;
-          canvas.setPixelRgb(
-            x,
-            y,
-            guide.rgb[index],
-            guide.rgb[index + 1],
-            guide.rgb[index + 2],
-          );
+          if (segmentation.mask[gy * guideSize + gx] != 0) {
+            canvas.setPixelRgb(
+              x,
+              y,
+              guide.rgb[index],
+              guide.rgb[index + 1],
+              guide.rgb[index + 2],
+            );
+          } else {
+            // Tint the separated background so the selected key silhouette
+            // stands out in the Detección tab.
+            canvas.setPixelRgb(
+              x,
+              y,
+              (guide.rgb[index] * 0.45).round(),
+              (guide.rgb[index + 1] * 0.45).round(),
+              (guide.rgb[index + 2] * 0.55).round(),
+            );
+          }
         }
       }
 

@@ -2,7 +2,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../domain/models/capture_quality.dart';
+import 'background_separator.dart';
 import 'rgb_image_data.dart';
+
+export 'background_separator.dart'
+    show BackgroundPlane, BackgroundSeparator, KeyBackground, KeyColorCluster;
 
 class PixelBounds {
   const PixelBounds({
@@ -20,83 +24,6 @@ class PixelBounds {
   double get centerX => (minX + maxX) / 2.0;
 
   double get centerY => (minY + maxY) / 2.0;
-}
-
-class KeyColorCluster {
-  const KeyColorCluster({
-    required this.luma,
-    required this.red,
-    required this.green,
-    required this.blue,
-  });
-
-  final int luma;
-  final int red;
-  final int green;
-  final int blue;
-}
-
-/// Background colour clusters and shadow rules used to separate the key.
-///
-/// Busy surfaces contribute several colour clusters sampled from the guide
-/// ring. Pixels explained by any cluster are background. Soft, darker regions
-/// with the same chromaticity as a background cluster are treated as cast
-/// shadows instead of extra key material.
-class KeyBackground {
-  const KeyBackground({
-    required this.clusters,
-    this.shadowMaxLumaDrop = defaultShadowMaxLumaDrop,
-  });
-
-  static const int lumaTolerance = 24;
-  static const int colorTolerance = 40;
-  static const double defaultShadowMaxLumaDrop = 76;
-  static const double shadowChromaTolerance = 0.045;
-
-  final List<KeyColorCluster> clusters;
-
-  /// Scaled with global tone gain so contrast stretching does not turn a
-  /// normal soft shadow into foreground.
-  final double shadowMaxLumaDrop;
-
-  bool _explained(KeyColorCluster cluster, int r, int g, int b) {
-    final sampleLuma = 0.299 * r + 0.587 * g + 0.114 * b;
-    if ((sampleLuma - cluster.luma).abs() <= lumaTolerance) return true;
-    final redDelta = (r - cluster.red).abs();
-    final greenDelta = (g - cluster.green).abs();
-    final blueDelta = (b - cluster.blue).abs();
-    final maxColorDelta = math.max(redDelta, math.max(greenDelta, blueDelta));
-    return maxColorDelta <= colorTolerance;
-  }
-
-  bool isShadowLike(int r, int g, int b) {
-    final sampleLuma = 0.299 * r + 0.587 * g + 0.114 * b;
-    final sampleSum = math.max(1, r + g + b);
-    for (final cluster in clusters) {
-      final drop = cluster.luma - sampleLuma;
-      if (drop <= lumaTolerance || drop > shadowMaxLumaDrop) continue;
-      final clusterSum = math.max(
-        1,
-        cluster.red + cluster.green + cluster.blue,
-      );
-      final redDiff = (r / sampleSum - cluster.red / clusterSum).abs();
-      final greenDiff = (g / sampleSum - cluster.green / clusterSum).abs();
-      final blueDiff = (b / sampleSum - cluster.blue / clusterSum).abs();
-      if (redDiff <= shadowChromaTolerance &&
-          greenDiff <= shadowChromaTolerance &&
-          blueDiff <= shadowChromaTolerance) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool isForeground(int r, int g, int b) {
-    for (final cluster in clusters) {
-      if (_explained(cluster, r, g, b)) return false;
-    }
-    return !isShadowLike(r, g, b);
-  }
 }
 
 class SegmentationComponent {
@@ -132,6 +59,13 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.selectedArea = 0,
     this.selectedElongation = 0,
     this.selectedTouchesBoundary = false,
+    this.backgroundResidual = 0,
+    this.backgroundTexture = 0,
+    this.backgroundCoverage = 1,
+    this.backgroundInliers = 1,
+    this.grownFraction = 0,
+    this.lumaTolerance = KeyBackground.defaultLumaTolerance,
+    this.colorTolerance = KeyBackground.defaultColorTolerance,
   });
 
   final Uint8List mask;
@@ -151,6 +85,26 @@ class SegmentationSuccess extends SegmentationOutcome {
   final int selectedArea;
   final double selectedElongation;
   final bool selectedTouchesBoundary;
+
+  /// RMS luminance residual of the border ring around the fitted background
+  /// plane, used to tune the adaptive tolerances.
+  final double backgroundResidual;
+
+  /// Mean luminance gradient energy of inlier border ring pixels.
+  final double backgroundTexture;
+
+  /// Fraction of border ring pixels classified as background.
+  final double backgroundCoverage;
+
+  /// Fraction of border ring pixels that fit the background plane.
+  final double backgroundInliers;
+
+  /// Fraction of guide pixels absorbed as background by border growth.
+  final double grownFraction;
+
+  /// Adaptive tolerances used for the local background model.
+  final double lumaTolerance;
+  final double colorTolerance;
 }
 
 class SegmentationFailure extends SegmentationOutcome {
@@ -167,8 +121,10 @@ class KeySegmenter {
     this.multipleComponentRatio = 0.22,
     this.maxFragmentRatio = 0.70,
     this.rejectBoundaryContact = true,
+    this.separator = const BackgroundSeparator(),
   });
 
+  final BackgroundSeparator separator;
   final double insetFraction;
   final double minComponentAreaFraction;
   final double maxKeyAreaFraction;
@@ -198,36 +154,19 @@ class KeySegmenter {
       return const SegmentationFailure(CaptureIssue.keyNotFound);
     }
 
-    final background = _buildBackgroundPalette(
+    final separation = separator.separate(
       mat,
-      x0,
-      y0,
-      x1,
-      y1,
-      shadowDropScale,
+      x0: x0,
+      y0: y0,
+      x1: x1,
+      y1: y1,
+      shadowDropScale: shadowDropScale,
     );
+    final background = separation.background;
+    final foreground = separation.foreground;
     final total = width * height;
     final labels = Int32List(total);
     final queue = Int32List(total);
-    final foreground = Uint8List(total);
-    var shadowPixels = 0;
-    // Classify each guide pixel once. The flood fill below reads this mask
-    // instead of re-evaluating the colour clusters for every neighbour.
-    for (var y = y0; y <= y1; y++) {
-      final row = y * width;
-      for (var x = x0; x <= x1; x++) {
-        final index = row + x;
-        final rgbIndex = index * 3;
-        final r = mat.rgb[rgbIndex];
-        final g = mat.rgb[rgbIndex + 1];
-        final b = mat.rgb[rgbIndex + 2];
-        if (background.isForeground(r, g, b)) {
-          foreground[index] = 1;
-        } else if (background.isShadowLike(r, g, b)) {
-          shadowPixels++;
-        }
-      }
-    }
     var nextLabel = 0;
     final components = <_Component>[];
 
@@ -423,10 +362,17 @@ class KeySegmenter {
       ),
       background: background,
       components: diagnostics,
-      shadowRatio: shadowPixels / regionPixels,
+      shadowRatio: separation.shadowRatio,
       selectedArea: main.area,
       selectedElongation: main.elongation,
       selectedTouchesBoundary: main.touchesBoundary,
+      backgroundResidual: separation.planeRms,
+      backgroundTexture: separation.textureEnergy,
+      backgroundCoverage: separation.ringCoverage,
+      backgroundInliers: separation.ringInlierFraction,
+      grownFraction: separation.grownFraction,
+      lumaTolerance: background.lumaTolerance,
+      colorTolerance: background.colorTolerance,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)
             .round(),
@@ -615,86 +561,6 @@ class KeySegmenter {
     }
   }
 
-  /// Builds a small background palette from the outer ring of the guide.
-  ///
-  /// Dominant ring colours become clusters. A colour occupying a substantial
-  /// share of the ring is kept; a key touching the edge usually occupies much
-  /// less than the surface around it and does not become part of the palette.
-  static KeyBackground _buildBackgroundPalette(
-    RgbImageData mat,
-    int x0,
-    int y0,
-    int x1,
-    int y1,
-    double shadowDropScale,
-  ) {
-    final shadowDropLimit =
-        KeyBackground.defaultShadowMaxLumaDrop * shadowDropScale;
-    final regionWidth = x1 - x0 + 1;
-    final regionHeight = y1 - y0 + 1;
-    final ring = math.max(
-      3,
-      (math.min(regionWidth, regionHeight) * 0.06).round(),
-    );
-    final bins = <int, _ColorAccumulator>{};
-    var samples = 0;
-    void addPixel(int x, int y) {
-      final index = (y * mat.width + x) * 3;
-      final r = mat.rgb[index];
-      final g = mat.rgb[index + 1];
-      final b = mat.rgb[index + 2];
-      final key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
-      bins.putIfAbsent(key, _ColorAccumulator.new).add(r, g, b);
-      samples++;
-    }
-
-    for (var x = x0; x <= x1; x += 2) {
-      for (var d = 0; d < ring; d++) {
-        addPixel(x, y0 + d);
-        addPixel(x, y1 - d);
-      }
-    }
-    for (var y = y0 + ring; y <= y1 - ring; y += 2) {
-      for (var d = 0; d < ring; d++) {
-        addPixel(x0 + d, y);
-        addPixel(x1 - d, y);
-      }
-    }
-    if (samples == 0) {
-      final index = ((y0 + y1) ~/ 2 * mat.width + (x0 + x1) ~/ 2) * 3;
-      return KeyBackground(
-        shadowMaxLumaDrop: shadowDropLimit,
-        clusters: <KeyColorCluster>[
-          KeyColorCluster(
-            luma:
-                (0.299 * mat.rgb[index] +
-                        0.587 * mat.rgb[index + 1] +
-                        0.114 * mat.rgb[index + 2])
-                    .round(),
-            red: mat.rgb[index],
-            green: mat.rgb[index + 1],
-            blue: mat.rgb[index + 2],
-          ),
-        ],
-      );
-    }
-    final ordered = bins.values.toList()
-      ..sort((a, b) => b.count.compareTo(a.count));
-    final topCount = ordered.first.count;
-    final clusters = <KeyColorCluster>[];
-    for (final bin in ordered) {
-      if (clusters.length >= 6) break;
-      if (clusters.isNotEmpty && bin.count < topCount * 0.22) break;
-      if (bin.count < math.max(4, samples * 0.015)) continue;
-      clusters.add(bin.toCluster());
-    }
-    if (clusters.isEmpty) clusters.add(ordered.first.toCluster());
-    return KeyBackground(
-      clusters: List<KeyColorCluster>.unmodifiable(clusters),
-      shadowMaxLumaDrop: shadowDropLimit,
-    );
-  }
-
   static double _elongation(
     int area,
     double sumX,
@@ -719,32 +585,6 @@ class KeySegmenter {
     if (major <= 1e-9) return 1.0;
     final ratio = math.sqrt(major / math.max(0.5, minor));
     return ratio.isFinite ? ratio : 1.0;
-  }
-}
-
-class _ColorAccumulator {
-  int count = 0;
-  double red = 0;
-  double green = 0;
-  double blue = 0;
-
-  void add(int r, int g, int b) {
-    count++;
-    red += r;
-    green += g;
-    blue += b;
-  }
-
-  KeyColorCluster toCluster() {
-    final r = (red / count).round();
-    final g = (green / count).round();
-    final b = (blue / count).round();
-    return KeyColorCluster(
-      luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),
-      red: r,
-      green: g,
-      blue: b,
-    );
   }
 }
 

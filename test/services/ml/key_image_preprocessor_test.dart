@@ -928,5 +928,295 @@ void main() {
       expect(profile, hasLength(PipelineContract.dimensions));
       expect(isUnitNorm(profile), isTrue);
     });
+
+    test('accepts a dark key on a warm wood-grain surface', () {
+      final plain = _canvas(background: 222);
+      _drawKey(
+        plain,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(65, 70, 82),
+      );
+      final wood = _canvas(background: 190);
+      for (var y = 0; y < wood.height; y++) {
+        for (var x = 0; x < wood.width; x++) {
+          final grain =
+              math.sin(y * 0.09 + math.sin(x * 0.012) * 2.2) * 18 +
+              math.sin(y * 0.31 + x * 0.004) * 8 +
+              math.sin((x + y) * 0.02) * 6;
+          wood.setPixelRgb(
+            x,
+            y,
+            (186 + grain).round().clamp(0, 255),
+            (142 + grain * 0.9).round().clamp(0, 255),
+            (98 + grain * 0.75).round().clamp(0, 255),
+          );
+        }
+      }
+      _drawKey(
+        wood,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(65, 70, 82),
+      );
+      final plainOutcome = _process(plain);
+      final woodOutcome = _process(wood);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain key rejected: ${plainOutcome.quality.issues}');
+      }
+      if (woodOutcome is PreprocessFailure) {
+        fail('wood key rejected: ${woodOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final woodProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(woodOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, woodProfile),
+        greaterThan(0.8),
+      );
+    });
+
+    test('accepts a key under a strong lighting gradient', () {
+      final plain = _canvas(background: 222);
+      _drawKey(
+        plain,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(72, 78, 88),
+      );
+      final gradient = _canvas(background: 220);
+      for (var y = 0; y < gradient.height; y++) {
+        for (var x = 0; x < gradient.width; x++) {
+          final t =
+              x / (gradient.width - 1) * 0.6 + y / (gradient.height - 1) * 0.4;
+          final base = (245 - 100 * t).round();
+          gradient.setPixelRgb(
+            x,
+            y,
+            base,
+            (base * 0.98).round().clamp(0, 255),
+            (base * 0.94).round().clamp(0, 255),
+          );
+        }
+      }
+      _drawKey(
+        gradient,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(72, 78, 88),
+      );
+      final plainOutcome = _process(plain);
+      final gradientOutcome = _process(gradient);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain key rejected: ${plainOutcome.quality.issues}');
+      }
+      if (gradientOutcome is PreprocessFailure) {
+        fail('gradient key rejected: ${gradientOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final gradientProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(gradientOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, gradientProfile),
+        greaterThan(0.8),
+      );
+    });
+
+    test('accepts a key on a full-frame multicolour striped surface', () {
+      final plain = _canvas(background: 222);
+      _drawKey(
+        plain,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(60, 65, 78),
+      );
+      final stripes = _canvas(background: 222);
+      const colours = <_Rgb>[
+        _Rgb(225, 205, 170),
+        _Rgb(150, 175, 205),
+        _Rgb(200, 130, 110),
+      ];
+      for (var y = 0; y < stripes.height; y++) {
+        for (var x = 0; x < stripes.width; x++) {
+          final wave = (math.sin(x * 0.018) * 24).round();
+          final band = (x + wave) ~/ 96;
+          final colour =
+              colours[((band % colours.length) + colours.length) %
+                  colours.length];
+          final shade = 1.0 + 0.04 * math.sin(y * 0.02);
+          stripes.setPixelRgb(
+            x,
+            y,
+            (colour.r * shade).round().clamp(0, 255),
+            (colour.g * shade).round().clamp(0, 255),
+            (colour.b * shade).round().clamp(0, 255),
+          );
+        }
+      }
+      _drawKey(
+        stripes,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(60, 65, 78),
+      );
+      final plainOutcome = _process(plain);
+      final stripesOutcome = _process(stripes);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain key rejected: ${plainOutcome.quality.issues}');
+      }
+      if (stripesOutcome is PreprocessFailure) {
+        fail('striped key rejected: ${stripesOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final stripesProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(stripesOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, stripesProfile),
+        greaterThan(0.75),
+      );
+    });
+
+    test('selects the key over coloured motifs inside the guide', () {
+      final plain = _canvas(background: 222);
+      _drawKey(
+        plain,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(68, 72, 84),
+      );
+      final patterned = _canvas(background: 222);
+      const motifColours = <_Rgb>[
+        _Rgb(205, 120, 140),
+        _Rgb(120, 165, 205),
+        _Rgb(210, 180, 105),
+      ];
+      const centres = <(double, double)>[
+        (150, 440),
+        (565, 440),
+        (150, 820),
+        (565, 820),
+        (360, 415),
+        (360, 865),
+      ];
+      for (var i = 0; i < centres.length; i++) {
+        _fillEllipse(
+          patterned,
+          centres[i].$1,
+          centres[i].$2,
+          44,
+          30,
+          motifColours[i % motifColours.length],
+        );
+      }
+      _drawKey(
+        patterned,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(68, 72, 84),
+      );
+      final plainOutcome = _process(plain);
+      final patternedOutcome = _process(patterned);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain key rejected: ${plainOutcome.quality.issues}');
+      }
+      if (patternedOutcome is PreprocessFailure) {
+        fail('patterned key rejected: ${patternedOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final patternedProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(patternedOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, patternedProfile),
+        greaterThan(0.75),
+      );
+    });
+
+    test('selects the key when there is desk clutter inside the guide', () {
+      final plain = _canvas(background: 222);
+      _drawKey(
+        plain,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(72, 78, 88),
+      );
+      final desk = _canvas(background: 222);
+      _fillRect(desk, 100, 410, 210, 520, const _Rgb(95, 130, 180));
+      _fillRect(desk, 540, 780, 630, 860, const _Rgb(235, 220, 120));
+      _fillEllipse(desk, 575, 430, 34, 34, const _Rgb(190, 160, 90));
+      _drawKey(
+        desk,
+        centerX: 360,
+        centerY: 640,
+        width: 350,
+        color: const _Rgb(72, 78, 88),
+      );
+      final plainOutcome = _process(plain);
+      final deskOutcome = _process(desk);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain key rejected: ${plainOutcome.quality.issues}');
+      }
+      if (deskOutcome is PreprocessFailure) {
+        fail('desk key rejected: ${deskOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final deskProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(deskOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, deskProfile),
+        greaterThan(0.8),
+      );
+    });
+
+    test('rejects a wood-grain surface with no key', () {
+      final wood = _canvas(background: 190);
+      for (var y = 0; y < wood.height; y++) {
+        for (var x = 0; x < wood.width; x++) {
+          final grain =
+              math.sin(y * 0.09 + math.sin(x * 0.012) * 2.2) * 18 +
+              math.sin(y * 0.31 + x * 0.004) * 8 +
+              math.sin((x + y) * 0.02) * 6;
+          wood.setPixelRgb(
+            x,
+            y,
+            (186 + grain).round().clamp(0, 255),
+            (142 + grain * 0.9).round().clamp(0, 255),
+            (98 + grain * 0.75).round().clamp(0, 255),
+          );
+        }
+      }
+      final outcome = _process(wood);
+      expect(outcome, isA<PreprocessFailure>());
+      final issues = (outcome as PreprocessFailure).quality.issues;
+      expect(
+        issues.contains(CaptureIssue.keyNotFound) ||
+            issues.contains(CaptureIssue.ambiguousMask),
+        isTrue,
+        reason: 'unexpected issues: $issues',
+      );
+    });
   });
 }
