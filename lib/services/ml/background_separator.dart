@@ -252,7 +252,9 @@ class BackgroundSeparation {
     this.centreSeed,
     this.centreSeedProtected = false,
     this.sharpness,
+    this.focusDetail,
     this.ringSharpness = 0,
+    this.ringFocus = 0,
   });
 
   /// `255` for candidate foreground pixels, `0` for background.
@@ -289,8 +291,18 @@ class BackgroundSeparation {
   /// patches that share its colour family.
   final Float32List? sharpness;
 
+  /// Local sharpness averaged over a 7x7 neighbourhood. Unlike the raw
+  /// gradient ([sharpness]), which is only high on thin edges, this gives a
+  /// thick response over crisp in-focus metal detail while defocused
+  /// background patches stay near zero.
+  final Float32List? focusDetail;
+
   /// Mean sharpness of the border ring background pixels.
   final double ringSharpness;
+
+  /// Mean neighbourhood sharpness ([focusDetail]) of the border ring inlier
+  /// pixels, used to set an adaptive in-focus gate on defocused backgrounds.
+  final double ringFocus;
 }
 
 /// Adaptive background separator for the key guide image.
@@ -801,8 +813,16 @@ class BackgroundSeparator {
         sharpness[row + x] = (gx.abs() + gy.abs()) * 0.5;
       }
     }
+    // Thick focus response: box-average the raw sharpness over the guide
+    // region so crisp key outlines and machining grooves become solid blobs,
+    // while out-of-focus background patches remain weak.
+    final focusDetail = Float32List(total);
+    _boxBlurRegion(sharpness, focusDetail, width, x0, y0, x1, y1, const <int>[
+      1,
+    ]);
     var ringBackground = 0;
     var ringSharpnessSum = 0.0;
+    var ringFocusSum = 0.0;
     for (final group in ringRowGroups) {
       for (var y = group.startY; y <= group.endY; y++) {
         final row = y * width;
@@ -810,14 +830,17 @@ class BackgroundSeparator {
           final idx = row + x;
           if (isBg[idx] == 0) continue;
           ringBackground++;
-          if (inlierMask[idx] != 0) ringSharpnessSum += sharpness[idx];
+          if (inlierMask[idx] != 0) {
+            ringSharpnessSum += sharpness[idx];
+            ringFocusSum += focusDetail[idx];
+          }
         }
       }
     }
     final ringSharpness = ringInliers == 0
         ? 0.0
         : ringSharpnessSum / ringInliers;
-
+    final ringFocus = ringInliers == 0 ? 0.0 : ringFocusSum / ringInliers;
     final foreground = Uint8List(total);
     for (var y = y0; y <= y1; y++) {
       final row = y * width;
@@ -840,8 +863,61 @@ class BackgroundSeparator {
       centreSeed: centreSeed,
       centreSeedProtected: centreSeedProtected,
       sharpness: sharpness,
+      focusDetail: focusDetail,
       ringSharpness: ringSharpness,
+      ringFocus: ringFocus,
     );
+  }
+
+  /// Separable box blur restricted to the guide region; values outside the
+  /// region are never read. Uses sliding sums so the cost is linear.
+  static void _boxBlurRegion(
+    Float32List src,
+    Float32List dst,
+    int width,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+    List<int> radii,
+  ) {
+    if (radii.isEmpty) return;
+    final radius = radii.first;
+    if (radius <= 0) {
+      radii.length > 1
+          ? _boxBlurRegion(src, dst, width, x0, y0, x1, y1, radii.sublist(1))
+          : dst.setRange(0, src.length, src);
+      return;
+    }
+    final temp = Float32List(src.length);
+    final window = 2 * radius + 1;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      var sum = 0.0;
+      for (var k = -radius; k <= radius; k++) {
+        final sx = (x0 + k).clamp(x0, x1);
+        sum += src[row + sx];
+      }
+      for (var x = x0; x <= x1; x++) {
+        temp[row + x] = sum / window;
+        final addX = (x + radius + 1).clamp(x0, x1);
+        final subX = (x - radius).clamp(x0, x1);
+        sum += src[row + addX] - src[row + subX];
+      }
+    }
+    for (var x = x0; x <= x1; x++) {
+      var sum = 0.0;
+      for (var k = -radius; k <= radius; k++) {
+        final sy = (y0 + k).clamp(y0, y1);
+        sum += temp[sy * width + x];
+      }
+      for (var y = y0; y <= y1; y++) {
+        dst[y * width + x] = sum / window;
+        final addY = (y + radius + 1).clamp(y0, y1);
+        final subY = (y - radius).clamp(y0, y1);
+        sum += temp[addY * width + x] - temp[subY * width + x];
+      }
+    }
   }
 
   static KeyColorCluster? _sampleCentreSeed(

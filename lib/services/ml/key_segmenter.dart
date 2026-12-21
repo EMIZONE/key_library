@@ -73,7 +73,11 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.seedColor,
     this.selectedFocus = 0,
     this.ringSharpness = 0,
-  });
+    this.colourCoverage = 0,
+    this.focusCoverage = 0,
+    this.focusSegmented = false,
+    Uint8List? geometryMask,
+  }) : geometryMask = geometryMask ?? mask;
 
   final Uint8List mask;
   final PixelBounds bounds;
@@ -122,6 +126,26 @@ class SegmentationSuccess extends SegmentationOutcome {
 
   /// Mean sharpness of the border ring background.
   final double ringSharpness;
+
+  /// Fraction of guide-region pixels that the colour-only model classified as
+  /// foreground (after seed recovery), before any defocused-background
+  /// handling.
+  final double colourCoverage;
+
+  /// Fraction of guide-region pixels reaching the in-focus detail gate.
+  final double focusCoverage;
+
+  /// True when the mask was built from the in-focus detail response because
+  /// the background is defocused. The mask then already describes the real
+  /// silhouette (including metal that matches a background colour), so the
+  /// high-resolution rectification trusts it instead of re-testing colours.
+  final bool focusSegmented;
+
+  /// Silhouette before span-wise/hole reconstruction. On defocused
+  /// backgrounds it holds the crisp edge/groove response whose pixel
+  /// distribution is not distorted by filled hand or keyring blobs, so the
+  /// blade axis is fitted on it.
+  final Uint8List geometryMask;
 }
 
 class SegmentationFailure extends SegmentationOutcome {
@@ -226,55 +250,65 @@ class KeySegmenter {
       );
     }
 
-    // Defocused backgrounds: keep only foreground pixels that are in focus or
-    // touch an in-focus foreground pixel. Blurry background patches lose
-    // their body while the crisp key contour and machined metal detail stay;
-    // enclosed areas are restored later by _fillEnclosedHoles.
-    var focusThinned = false;
-    if (sharpness != null && ringSharpness > 0.25 && ringSharpness < 4.5) {
-      focusThinned = true;
-      final focusGate = math.max(3.2, ringSharpness * 3.0);
-      final sharpForeground = Uint8List(total);
+    var colourCount = 0;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        if (foreground[row + x] != 0) colourCount++;
+      }
+    }
+
+    // Defocused backgrounds: the colour model alone misclassifies dark or
+    // reflective metal that happens to match a background colour cluster
+    // (a grey patch behind the key, warm reflections on the blade...). Crisp
+    // in-focus detail is the stronger cue there: add every pixel whose
+    // neighbourhood sharpness stands well above the blurred border ring, so
+    // the key outline and its machining grooves form the silhouette while
+    // the smooth background stays out.
+    final focusDetail = separation.focusDetail;
+    final colourCoverage = regionPixels == 0 ? 0.0 : colourCount / regionPixels;
+    // Decide between the two silhouettes on an out-of-focus background: the
+    // focus response is preferred unless the colour model already captures a
+    // clearly fuller body (a flat/solid object with no internal texture, as
+    // in crisp patterned backgrounds where the colour mask is complete).
+    var focusCount = 0;
+    final focusGate = sharpness == null || focusDetail == null
+        ? double.infinity
+        : math.max(3.2, separation.ringFocus * 3.0);
+    if (sharpness != null && focusDetail != null) {
       for (var y = y0; y <= y1; y++) {
         final row = y * width;
         for (var x = x0; x <= x1; x++) {
-          final idx = row + x;
-          if (foreground[idx] != 0 && sharpness[idx] >= focusGate) {
-            sharpForeground[idx] = 1;
-          }
+          if (focusDetail[row + x] >= focusGate) focusCount++;
         }
       }
-      final keep = Uint8List(total);
+    }
+    final focusCoverage = regionPixels == 0 ? 0.0 : focusCount / regionPixels;
+    final focusSegmented =
+        sharpness != null &&
+        focusDetail != null &&
+        ringSharpness > 0.6 &&
+        ringSharpness < 5.0 &&
+        focusCount > 0 &&
+        // A real in-focus metal key has internal machining detail covering a
+        // meaningful part of the guide. A flat synthetic/plain object only
+        // shows a thin outline response, so the colour silhouette is fuller
+        // and stays the primary mask there.
+        (focusCoverage >= 0.05 || colourCoverage < 0.06);
+    final focusPixels = Uint8List(total);
+    if (focusSegmented) {
+      // Focus-only mask: the colour mask also accepts smooth interior blobs
+      // whose colour differs from the border ring (a grey floor patch, the
+      // back of a hand) and those would merge the key into a giant blob. On a
+      // defocused background the crisp detail itself describes the key.
       for (var y = y0; y <= y1; y++) {
         final row = y * width;
         for (var x = x0; x <= x1; x++) {
           final idx = row + x;
-          if (foreground[idx] == 0) continue;
-          if (sharpForeground[idx] != 0) {
-            keep[idx] = 1;
-            continue;
-          }
-          var nearSharp = false;
-          for (var dy = -1; dy <= 1 && !nearSharp; dy++) {
-            final ny = y + dy;
-            if (ny < y0 || ny > y1) continue;
-            for (var dx = -1; dx <= 1; dx++) {
-              final nx = x + dx;
-              if (nx < x0 || nx > x1) continue;
-              if (sharpForeground[ny * width + nx] != 0) {
-                nearSharp = true;
-                break;
-              }
-            }
-          }
-          if (nearSharp) keep[idx] = 1;
-        }
-      }
-      for (var y = y0; y <= y1; y++) {
-        final row = y * width;
-        for (var x = x0; x <= x1; x++) {
-          final idx = row + x;
-          if (foreground[idx] != 0 && keep[idx] == 0) {
+          if (focusDetail[idx] >= focusGate) {
+            focusPixels[idx] = 1;
+            foreground[idx] = 255;
+          } else {
             foreground[idx] = 0;
           }
         }
@@ -348,7 +382,13 @@ class KeySegmenter {
               (nr - currentRed).abs(),
               math.max((ng - currentGreen).abs(), (nb - currentBlue).abs()),
             );
-            if (maxDelta > 56) return;
+            // In-focus metal mixes bright specular bands with dark grooves,
+            // so allow a wider step between sharp neighbours; colour-only
+            // foreground keeps the tighter cap to avoid gluing patterns.
+            final deltaLimit = focusSegmented && focusPixels[current] != 0
+                ? 120
+                : 56;
+            if (maxDelta > deltaLimit) return;
             labels[neighbor] = nextLabel;
             queue[tail++] = neighbor;
           }
@@ -384,8 +424,13 @@ class KeySegmenter {
     }
 
     var seedLabel = 0;
-    if (seedUsed) {
-      for (var radius = 0; radius <= 3 && seedLabel == 0; radius++) {
+    if (seedUsed || (focusSegmented && seed != null)) {
+      final maxSeedRadius = focusSegmented ? 24 : 3;
+      for (
+        var radius = 0;
+        radius <= maxSeedRadius && seedLabel == 0;
+        radius++
+      ) {
         for (var dy = -radius; dy <= radius && seedLabel == 0; dy++) {
           for (var dx = -radius; dx <= radius && seedLabel == 0; dx++) {
             if (dx.abs() != radius && dy.abs() != radius) continue;
@@ -399,10 +444,10 @@ class KeySegmenter {
       }
     }
 
-    final minArea = (regionPixels * minComponentAreaFraction).round().clamp(
-      60,
-      regionPixels,
-    );
+    final minArea =
+        (regionPixels * (focusSegmented ? 0.0004 : minComponentAreaFraction))
+            .round()
+            .clamp(60, regionPixels);
     final significant = components.where((c) => c.area >= minArea).toList()
       ..sort((a, b) => b.area.compareTo(a.area));
     if (significant.isEmpty) {
@@ -419,6 +464,10 @@ class KeySegmenter {
       y1 - y0 + 1,
       maxMergeArea,
       ringSharpness,
+      // On a focus-built mask the smooth interior bands of the blade leave
+      // separate edge/groove components up to about half a shaft apart;
+      // join them so the intact outline is reconstructed.
+      gapFraction: focusSegmented ? 0.075 : 0.035,
     );
     final candidates = groups.where((g) => g.area <= maxArea).toList();
     if (candidates.isEmpty) {
@@ -449,10 +498,16 @@ class KeySegmenter {
     _ComponentGroup? seededGroup;
     if (seedLabel != 0) {
       for (final group in candidates) {
-        if (group.labels.contains(seedLabel)) {
-          seededGroup = group;
-          break;
-        }
+        if (!group.labels.contains(seedLabel)) continue;
+        // On defocused backgrounds the component under the crosshair is the
+        // object the user is aiming at; accept it unless it is a tiny stray
+        // fragment next to a much larger key-like group.
+        final credible =
+            !focusSegmented ||
+            group.area >= candidates.first.area * 0.20 ||
+            group.elongation >= 1.8;
+        if (credible) seededGroup = group;
+        break;
       }
     }
     final main = seededGroup ?? candidates.first;
@@ -497,12 +552,18 @@ class KeySegmenter {
     for (var i = 0; i < total; i++) {
       if (selectedLabels[labels[i]] != 0) mask[i] = 255;
     }
+    final geometryMask = focusSegmented ? Uint8List.fromList(mask) : null;
     // On defocused backgrounds the focus filter can leave a hollow but
     // correctly outlined blade (smooth metal bands removed, sharp edges and
     // machining ridges kept). Fill each cross-section between the extreme
     // silhouette pixels along the blade's minor axis.
-    if (focusThinned) {
-      _fillSpanwise(mask, width, x0, y0, x1, y1);
+    if (focusSegmented) {
+      // The focus response outlines the key edges and machining grooves but
+      // leaves smooth metal bands hollow. Reconstruct each cross-section
+      // between its silhouette extremes, but only for slices of blade-like
+      // width: a hollow hand or keyring outline beside the head must not turn
+      // into a solid blob that hijacks the blade axis.
+      _fillSpanwiseConstrained(mask, width, x0, y0, x1, y1);
     }
     _fillEnclosedHoles(mask, width, x0, y0, x1, y1);
     final diagnostics = <SegmentationComponent>[
@@ -546,6 +607,10 @@ class KeySegmenter {
       seedColor: seedUsed ? seed : null,
       selectedFocus: main.focus,
       ringSharpness: ringSharpness,
+      colourCoverage: colourCoverage,
+      focusCoverage: focusCoverage,
+      focusSegmented: focusSegmented,
+      geometryMask: geometryMask,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)
             .round(),
@@ -622,8 +687,9 @@ class KeySegmenter {
     int regionWidth,
     int regionHeight,
     double maxArea,
-    double ringSharpness,
-  ) {
+    double ringSharpness, {
+    double gapFraction = 0.035,
+  }) {
     final count = components.length;
     final parent = List<int>.generate(count, (i) => i);
     int find(int value) {
@@ -670,7 +736,10 @@ class KeySegmenter {
       return true;
     }
 
-    final gapLimit = math.max(4.0, math.min(regionWidth, regionHeight) * 0.035);
+    final gapLimit = math.max(
+      4.0,
+      math.min(regionWidth, regionHeight) * gapFraction,
+    );
     for (var i = 0; i < count; i++) {
       final a = components[i];
       for (var j = i + 1; j < count; j++) {
@@ -766,11 +835,11 @@ class KeySegmenter {
     return groups;
   }
 
-  /// Fills gaps between the extreme silhouette pixels of each slice across
-  /// the key's minor axis (horizontal slices for a vertical blade, vertical
-  /// slices for a horizontal blade). Open tooth notches stay outside because
-  /// they are already outside the slice extremes.
-  static void _fillSpanwise(
+  /// Fills gaps between the silhouette extremes of each slice across the
+  /// key's minor axis. Only slices whose total span is at most ~2.1x the
+  /// median slice span are reconstructed, so hollow blade bands fill in while
+  /// wide hand/keyring outlines next to the head stay as they are.
+  static void _fillSpanwiseConstrained(
     Uint8List mask,
     int width,
     int x0,
@@ -799,11 +868,6 @@ class KeySegmenter {
       }
     }
     if (count < 2) return;
-    final bboxArea = (maxX - minX + 1) * (maxY - minY + 1);
-    // Only reconstruct hollow silhouettes (outline and metal ridges kept,
-    // smooth interior removed). Solid masks with attached background branches
-    // are left untouched so slice filling cannot bridge across them.
-    if (bboxArea <= 0 || count / bboxArea >= 0.32) return;
     final meanX = sumX / count;
     final meanY = sumY / count;
     var covXX = 0.0;
@@ -826,12 +890,59 @@ class KeySegmenter {
       8,
       (math.min(x1 - x0 + 1, y1 - y0 + 1) * 0.09).round(),
     );
-    if (horizontalSpans) {
-      for (var y = y0; y <= y1; y++) {
-        final row = y * width;
-        var previousEnd = -1;
-        var inRun = false;
+
+    // Pass 1: measure the occupancy span of every slice.
+    final sliceStart = horizontalSpans ? y0 : x0;
+    final sliceEnd = horizontalSpans ? y1 : x1;
+    final spans = Int32List(sliceEnd - sliceStart + 1);
+    final firstPos = Int32List(spans.length);
+    final lastPos = Int32List(spans.length);
+    var positiveSlices = 0;
+    for (var s = sliceStart; s <= sliceEnd; s++) {
+      var first = -1;
+      var last = -1;
+      if (horizontalSpans) {
+        final row = s * width;
         for (var x = x0; x <= x1; x++) {
+          if (mask[row + x] == 0) continue;
+          if (first < 0) first = x;
+          last = x;
+        }
+      } else {
+        for (var y = y0; y <= y1; y++) {
+          if (mask[y * width + s] == 0) continue;
+          if (first < 0) first = y;
+          last = y;
+        }
+      }
+      final idx = s - sliceStart;
+      firstPos[idx] = first;
+      lastPos[idx] = last;
+      if (first >= 0) {
+        positiveSlices++;
+        spans[idx] = last - first + 1;
+      }
+    }
+    if (positiveSlices == 0) return;
+    final sortedSpans = <int>[
+      for (final span in spans)
+        if (span > 0) span,
+    ]..sort();
+    final medianSpan = sortedSpans[sortedSpans.length ~/ 2];
+    final maxSpan = (medianSpan * 2.1).round();
+
+    // Pass 2: bridge internal gaps of blade-width slices.
+    for (var s = sliceStart; s <= sliceEnd; s++) {
+      final idx = s - sliceStart;
+      final first = firstPos[idx];
+      if (first < 0) continue;
+      final last = lastPos[idx];
+      if (last - first + 1 > maxSpan) continue;
+      var previousEnd = -1;
+      var inRun = false;
+      if (horizontalSpans) {
+        final row = s * width;
+        for (var x = first; x <= last; x++) {
           final on = mask[row + x] != 0;
           if (on) {
             if (!inRun && previousEnd >= 0) {
@@ -848,19 +959,15 @@ class KeySegmenter {
             inRun = false;
           }
         }
-      }
-    } else {
-      for (var x = x0; x <= x1; x++) {
-        var previousEnd = -1;
-        var inRun = false;
-        for (var y = y0; y <= y1; y++) {
-          final on = mask[y * width + x] != 0;
+      } else {
+        for (var y = first; y <= last; y++) {
+          final on = mask[y * width + s] != 0;
           if (on) {
             if (!inRun && previousEnd >= 0) {
               final gap = y - previousEnd - 1;
               if (gap > 0 && gap <= gapLimit) {
                 for (var gy = previousEnd + 1; gy < y; gy++) {
-                  mask[gy * width + x] = 255;
+                  mask[gy * width + s] = 255;
                 }
               }
             }

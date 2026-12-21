@@ -83,6 +83,14 @@ class TeethProfileExtractor {
       bottomPixels = bottomPixels.sublist(trimStart);
     }
 
+    // Remove the residual linear tilt of each silhouette edge before
+    // resampling. Small differences in camera angle, perspective taper or
+    // midline alignment leave a few pixels of slope along the blade; without
+    // this detrending that slope dominates the centred curve and swamps the
+    // tooth deviations when two captures are compared.
+    topPixels = _detrend(topPixels);
+    bottomPixels = _detrend(bottomPixels);
+
     // One stable descriptor format for every capture: mean-centred top and
     // bottom curves, matching the proven uniform baseline. No per-capture
     // geometry transform changes the descriptor representation.
@@ -258,6 +266,27 @@ class TeethProfileExtractor {
     final maximumTrim = spineSide == KeySpineSide.none ? 0.25 : 0.35;
     if (wideRun < minimumRun || end > length * maximumTrim) return 0;
     return math.min(end, length - 16);
+  }
+
+  /// Removes the least-squares linear trend and the mean from a pixel curve.
+  static List<double> _detrend(List<double> values) {
+    final n = values.length;
+    if (n < 2) return values;
+    final center = (n - 1) / 2.0;
+    var sumY = 0.0;
+    var sumXY = 0.0;
+    for (var i = 0; i < n; i++) {
+      final y = values[i];
+      sumY += y;
+      sumXY += (i - center) * y;
+    }
+    final mean = sumY / n;
+    final slope = sumXY / (n * (n * n - 1) / 12.0);
+    final result = List<double>.filled(n, 0.0);
+    for (var i = 0; i < n; i++) {
+      result[i] = values[i] - (mean + slope * (i - center));
+    }
+    return result;
   }
 
   /// Uniformly resamples raw values to [target] points and removes the mean.

@@ -246,6 +246,34 @@ void main() {
     expect(cosineFromUnitVectors(first, different), lessThan(0.6));
   });
 
+  test('removes residual edge tilt before comparing teeth', () {
+    ProcessedKeyImage tiltedImage(double slope) {
+      const width = 224;
+      const height = 224;
+      final topTeeth = _teeth(const <(int, int)>[(30, 42), (110, 124)]);
+      final bottomTeeth = _teeth(const <(int, int)>[(70, 80), (160, 172)]);
+      final mask = Uint8List(width * height);
+      for (var x = 0; x < width; x++) {
+        final shift = (slope * (x - 112)).round();
+        final top = 84 - (topTeeth[x] ? 12 : 0) + shift;
+        final bottom = 136 + (bottomTeeth[x] ? 12 : 0) + shift;
+        for (var y = top; y <= bottom; y++) {
+          if (y >= 0 && y < height) mask[y * width + x] = 255;
+        }
+      }
+      return ProcessedKeyImage(
+        width: width,
+        height: height,
+        rgb: Uint8List(width * height * 3),
+        mask: mask,
+      );
+    }
+
+    final level = extractor.extract(tiltedImage(0));
+    final tilted = extractor.extract(tiltedImage(0.14));
+    expect(cosineFromUnitVectors(level, tilted), greaterThan(0.97));
+  });
+
   test('rejects a flat blade profile', () {
     expect(
       () => extractor.extract(

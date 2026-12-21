@@ -122,6 +122,9 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         'chromaTol=${segmented.chromaTolerance.toStringAsFixed(3)} '
         'focus=${segmented.selectedFocus.toStringAsFixed(1)} '
         'bgFocus=${segmented.ringSharpness.toStringAsFixed(1)} '
+        'colCov=${segmented.colourCoverage.toStringAsFixed(3)} '
+        'focCov=${segmented.focusCoverage.toStringAsFixed(3)} '
+        'mode=${segmented.focusSegmented ? 'focus' : 'colour'} '
         'seed=${segmented.centreSeedUsed ? 'center' : 'auto'} '
         'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
         'components=${segmented.components.length} '
@@ -134,7 +137,11 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       );
     }
     final guideArea = guide.width * guide.height;
-    final frame = _findBladeFrame(guide, segmented.mask);
+    final frame = _findBladeFrame(
+      guide,
+      segmented.mask,
+      segmented.geometryMask,
+    );
     if (frame == null) {
       _dumpFailureDebug(guide, 'frame_null', mask: segmented.mask);
       return const PreprocessFailure(
@@ -153,8 +160,8 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         CaptureQuality(<CaptureIssue>[CaptureIssue.keyClipped]),
       );
     }
-    if (segmented.selectedArea > guideArea * 0.22 ||
-        segmented.selectedElongation < 1.75) {
+    if (segmented.selectedArea > guideArea * 0.32 ||
+        segmented.selectedElongation < 1.30) {
       if (kKeyDiagnostics) {
         debugPrint(
           '[KeySeg] rejected mask quality: areaFraction='
@@ -436,197 +443,530 @@ class KeyImagePreprocessor implements ImagePreprocessor {
 
   /// Finds the blade axis, head/tip direction, and a tip-anchored square
   /// window. Returns null when the mask is too small to describe a blade.
-  _BladeFrame? _findBladeFrame(RgbImageData guide, Uint8List mask) {
+  _BladeFrame? _findBladeFrame(
+    RgbImageData guide,
+    Uint8List mask,
+    Uint8List geometryMask,
+  ) {
     final width = guide.width;
     final height = guide.height;
-    var count = 0;
-    var sumX = 0.0;
-    var sumY = 0.0;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        count++;
-        sumX += x;
-        sumY += y;
-      }
-    }
-    if (count < 30) return null;
-    final centerX = sumX / count;
-    final centerY = sumY / count;
-    var covXX = 0.0;
-    var covYY = 0.0;
-    var covXY = 0.0;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        final dx = x - centerX;
-        final dy = y - centerY;
-        covXX += dx * dx;
-        covYY += dy * dy;
-        covXY += dx * dy;
-      }
-    }
-    // The principal axis is dominated by the long blade even when a finger
-    // or keychain is attached near the wider head.
-    final angle = 0.5 * math.atan2(2 * covXY, covXX - covYY);
-    final dirX = math.cos(angle);
-    final dirY = math.sin(angle);
 
-    const bins = 128;
-    var minU = double.infinity;
-    var maxU = double.negativeInfinity;
+    // Mask pixel list (single scan); the axis and thickness fits below work
+    // on this compact list instead of rescanning the whole guide.
+    var pixelCount = 0;
+    for (var i = 0; i < mask.length; i++) {
+      if (mask[i] != 0) pixelCount++;
+    }
+    void reject(String reason, String detail) {
+      if (kKeyDiagnostics) {
+        debugPrint('[KeyGeometry] frameReject reason=$reason $detail');
+      }
+    }
+
+    if (pixelCount < (width * height * 0.015).round()) {
+      reject('tiny', 'pixels=$pixelCount');
+      return null;
+    }
+    final pixelX = Int32List(pixelCount);
+    final pixelY = Int32List(pixelCount);
+    var p = 0;
     for (var y = 0; y < height; y++) {
+      final row = y * width;
       for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        final dx = x - centerX;
-        final dy = y - centerY;
+        if (mask[row + x] == 0) continue;
+        pixelX[p] = x;
+        pixelY[p] = y;
+        p++;
+      }
+    }
+
+    // Axis-fitting pixels: the un-filled geometry mask when available (it is
+    // the same silhouette in normal mode). Filled hand/keyring blobs cannot
+    // outvote the blade there.
+    var axisCount = 0;
+    for (var i = 0; i < geometryMask.length; i++) {
+      if (geometryMask[i] != 0) axisCount++;
+    }
+    final useAxisMask = axisCount >= 200;
+    if (!useAxisMask) axisCount = pixelCount;
+    final axisX = Int32List(axisCount);
+    final axisY = Int32List(axisCount);
+    if (useAxisMask) {
+      var q = 0;
+      for (var y = 0; y < height; y++) {
+        final row = y * width;
+        for (var x = 0; x < width; x++) {
+          if (geometryMask[row + x] == 0) continue;
+          axisX[q] = x;
+          axisY[q] = y;
+          q++;
+        }
+      }
+    } else {
+      axisX.setRange(0, pixelCount, pixelX);
+      axisY.setRange(0, pixelCount, pixelY);
+    }
+
+    const bins = 160;
+    final vOffset = width + height;
+    final vCells = 2 * vOffset + 1;
+
+    var cX = 0.0;
+    var cY = 0.0;
+    var dirX = 1.0;
+    var dirY = 0.0;
+    var minU = 0.0;
+    var maxU = 0.0;
+    var spanU = 1.0;
+
+    double quantile(List<double> values, double q) {
+      if (values.isEmpty) return 0;
+      values.sort();
+      final index = ((values.length - 1) * q).round().clamp(
+        0,
+        values.length - 1,
+      );
+      return values[index];
+    }
+
+    void fitAxis(List<int>? keep) {
+      var n = 0;
+      var sx = 0.0;
+      var sy = 0.0;
+      if (keep == null) {
+        n = axisCount;
+        for (var i = 0; i < axisCount; i++) {
+          sx += axisX[i];
+          sy += axisY[i];
+        }
+      } else {
+        n = keep.length;
+        for (final i in keep) {
+          sx += axisX[i];
+          sy += axisY[i];
+        }
+      }
+      if (n < 3) return;
+      cX = sx / n;
+      cY = sy / n;
+      var xx = 0.0;
+      var yy = 0.0;
+      var xy = 0.0;
+      if (keep == null) {
+        for (var i = 0; i < axisCount; i++) {
+          final dx = axisX[i] - cX;
+          final dy = axisY[i] - cY;
+          xx += dx * dx;
+          yy += dy * dy;
+          xy += dx * dy;
+        }
+      } else {
+        for (final i in keep) {
+          final dx = axisX[i] - cX;
+          final dy = axisY[i] - cY;
+          xx += dx * dx;
+          yy += dy * dy;
+          xy += dx * dy;
+        }
+      }
+      final angle = 0.5 * math.atan2(2 * xy, xx - yy);
+      dirX = math.cos(angle);
+      dirY = math.sin(angle);
+    }
+
+    // Per-bin thickness across the axis measured as the longest contiguous
+    // run of silhouette pixels (not the raw min..max extent): a detached
+    // background line or keyring fragment in the same bin can no longer
+    // inflate the blade thickness. Run centres give the blade centreline.
+    ({List<double> thickness, List<double> centreV}) profileAxis() {
+      final occ = Uint8List(bins * vCells);
+      final crossX = -dirY;
+      final crossY = dirX;
+      minU = double.infinity;
+      maxU = double.negativeInfinity;
+      for (var i = 0; i < pixelCount; i++) {
+        final dx = pixelX[i] - cX;
+        final dy = pixelY[i] - cY;
         final u = dx * dirX + dy * dirY;
         if (u < minU) minU = u;
         if (u > maxU) maxU = u;
       }
-    }
-    final spanU = maxU - minU;
-    if (!spanU.isFinite || spanU < 8) return null;
-
-    final binMinV = List<double>.filled(bins, double.infinity);
-    final binMaxV = List<double>.filled(bins, double.negativeInfinity);
-    final crossX = -dirY;
-    final crossY = dirX;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        final dx = x - centerX;
-        final dy = y - centerY;
+      spanU = maxU - minU;
+      if (!spanU.isFinite || spanU <= 0) spanU = 1;
+      for (var i = 0; i < pixelCount; i++) {
+        final dx = pixelX[i] - cX;
+        final dy = pixelY[i] - cY;
         final u = dx * dirX + dy * dirY;
         final v = dx * crossX + dy * crossY;
         final bin = ((u - minU) / spanU * (bins - 1)).round().clamp(
           0,
           bins - 1,
         );
-        if (v < binMinV[bin]) binMinV[bin] = v;
-        if (v > binMaxV[bin]) binMaxV[bin] = v;
+        final cell = (v.round() + vOffset).clamp(0, vCells - 1);
+        occ[bin * vCells + cell] = 1;
       }
-    }
-    final thickness = List<double>.filled(bins, 0);
-    final positive = <double>[];
-    for (var i = 0; i < bins; i++) {
-      if (binMaxV[i] >= binMinV[i]) {
-        thickness[i] = binMaxV[i] - binMinV[i] + 1;
-        positive.add(thickness[i]);
+      final thickness = List<double>.filled(bins, 0);
+      final centre = List<double>.filled(bins, 0);
+      for (var b = 0; b < bins; b++) {
+        final base = b * vCells;
+        var bestLen = 0;
+        var bestStart = 0;
+        var bestEnd = 0;
+        var runStart = -1;
+        var runEnd = -1;
+        var gap = 0;
+        for (var c = 0; c < vCells; c++) {
+          if (occ[base + c] != 0) {
+            if (runStart < 0) runStart = c;
+            runEnd = c;
+            gap = 0;
+          } else if (runStart >= 0) {
+            gap++;
+            if (gap > 2) {
+              final len = runEnd - runStart + 1;
+              if (len > bestLen) {
+                bestLen = len;
+                bestStart = runStart;
+                bestEnd = runEnd;
+              }
+              runStart = -1;
+              gap = 0;
+            }
+          }
+        }
+        if (runStart >= 0) {
+          final len = runEnd - runStart + 1;
+          if (len > bestLen) {
+            bestLen = len;
+            bestStart = runStart;
+            bestEnd = runEnd;
+          }
+        }
+        if (bestLen > 0) {
+          thickness[b] = bestLen.toDouble();
+          centre[b] = (bestStart + bestEnd) / 2.0 - vOffset;
+        }
       }
+      return (thickness: thickness, centreV: centre);
     }
-    if (positive.length < 4) return null;
-    positive.sort();
-    final shaftExtent = math.max(
-      4.0,
-      positive[(positive.length * 0.25).floor()],
-    );
 
-    var firstBin = 0;
-    while (firstBin < bins && thickness[firstBin] <= 0) {
-      firstBin++;
-    }
-    var lastBin = bins - 1;
-    while (lastBin >= 0 && thickness[lastBin] <= 0) {
-      lastBin--;
-    }
-    final endBins = math.max(1, ((lastBin - firstBin + 1) * 0.25).round());
-    double endMean(int start, int end) {
-      var sum = 0.0;
-      var n = 0;
-      for (var i = start; i <= end && i < bins; i++) {
-        if (thickness[i] <= 0) continue;
-        sum += thickness[i];
-        n++;
-      }
-      return n == 0 ? 0 : sum / n;
+    int binOfPixel(int i) {
+      final dx = pixelX[i] - cX;
+      final dy = pixelY[i] - cY;
+      final u = dx * dirX + dy * dirY;
+      return ((u - minU) / spanU * (bins - 1)).round().clamp(0, bins - 1);
     }
 
-    final leftMean = endMean(firstBin, firstBin + endBins - 1);
-    final rightMean = endMean(lastBin - endBins + 1, lastBin);
-    // Point from the wider head toward the narrow tip. A hand or the cut rim
-    // of an occluded head can make the extreme quarter look narrow, so first
-    // locate the thick region (the head) along the axis: the tip is the end
-    // farther from it. Fall back to the end-quarter comparison when the
-    // thickness profile is flat/ambiguous.
+    // First axis pass on the complete mask.
+    fitAxis(null);
+    var prof = profileAxis();
+    var positive = <double>[];
+    for (final value in prof.thickness) {
+      if (value > 0) positive.add(value);
+    }
+    if (positive.length < 4) {
+      reject('noProfile', 'bins=${positive.length}');
+      return null;
+    }
+
+    // Second axis pass excluding thin stray bins (background edges, keyring
+    // fragments): they are much thinner than the blade shaft.
+    final shaftGuess = math.max(4.0, quantile(positive, 0.25));
+    final minKeepThickness = math.max(2.5, shaftGuess * 0.35);
+    final trimmed = Uint8List(bins);
+    for (var b = 0; b < bins; b++) {
+      if (prof.thickness[b] >= minKeepThickness) trimmed[b] = 1;
+    }
+    final keep = <int>[];
+    for (var i = 0; i < axisCount; i++) {
+      final dx = axisX[i] - cX;
+      final dy = axisY[i] - cY;
+      final u = dx * dirX + dy * dirY;
+      final bin = ((u - minU) / spanU * (bins - 1)).round().clamp(0, bins - 1);
+      if (trimmed[bin] != 0) keep.add(i);
+    }
+    if (keep.length >= math.max(200, (axisCount * 0.5).round())) {
+      fitAxis(keep);
+      prof = profileAxis();
+    }
+    final thickness = prof.thickness;
+    final runCentreV = prof.centreV;
+    positive = <double>[];
+    for (final value in thickness) {
+      if (value > 0) positive.add(value);
+    }
+    if (positive.length < 4) {
+      reject('noProfile', 'bins=${positive.length}');
+      return null;
+    }
+    var shaftExtent = math.max(4.0, quantile(positive, 0.25));
+    var minCredible = math.max(2.5, shaftExtent * 0.32);
+
+    // Head/tip direction: the bow (thickest region) marks the head; the tip
+    // is the end farther along the axis from it.
     var maxThickness = 0.0;
     for (final value in thickness) {
       if (value > maxThickness) maxThickness = value;
     }
+    if (maxThickness <= 0) {
+      reject('noThickness', '');
+      return null;
+    }
     var thickWeight = 0.0;
     var thickWeightedBin = 0.0;
-    if (maxThickness > 0) {
-      for (var i = firstBin; i <= lastBin; i++) {
-        final value = thickness[i];
-        if (value < maxThickness * 0.94) continue;
-        thickWeight += value;
-        thickWeightedBin += value * i;
-      }
+    for (var b = 0; b < bins; b++) {
+      final value = thickness[b];
+      if (value < maxThickness * 0.94) continue;
+      thickWeight += value;
+      thickWeightedBin += value * b;
     }
-    double directionSign;
-    if (thickWeight > 0) {
-      final thickBin = thickWeightedBin / thickWeight;
-      final spanBins = (lastBin - firstBin).toDouble();
-      final fromFirst = thickBin - firstBin;
-      final fromLast = lastBin - thickBin;
-      if (spanBins > 0 && (fromFirst - fromLast).abs() > spanBins * 0.08) {
-        directionSign = fromFirst < fromLast ? 1.0 : -1.0;
-      } else {
-        directionSign = leftMean >= rightMean ? 1.0 : -1.0;
+    final thickBin = (thickWeightedBin / math.max(1e-6, thickWeight)).round();
+
+    int walkFrom(int start, int step, double threshold) {
+      var last = start;
+      var gap = 0;
+      var b = start;
+      while (b >= 0 && b < bins) {
+        if (thickness[b] >= threshold) {
+          last = b;
+          gap = 0;
+        } else {
+          gap++;
+          if (gap > 2) break;
+        }
+        b += step;
       }
+      return last;
+    }
+
+    var firstCredible = walkFrom(thickBin, -1, minCredible);
+    var lastCredible = walkFrom(thickBin, 1, minCredible);
+    if (lastCredible - firstCredible < 3) {
+      reject('shortCredible', 'first=$firstCredible last=$lastCredible');
+      return null;
+    }
+    positive = <double>[];
+    for (var b = firstCredible; b <= lastCredible; b++) {
+      if (thickness[b] >= minCredible) positive.add(thickness[b]);
+    }
+    shaftExtent = math.max(4.0, quantile(positive, 0.25));
+    minCredible = math.max(2.5, shaftExtent * 0.32);
+    firstCredible = walkFrom(thickBin, -1, minCredible);
+    lastCredible = walkFrom(thickBin, 1, minCredible);
+    if (lastCredible - firstCredible < 3) {
+      reject('shortCredible', 'first=$firstCredible last=$lastCredible');
+      return null;
+    }
+
+    final spanBins = (lastCredible - firstCredible).toDouble();
+    final fromFirst = thickBin - firstCredible;
+    final fromLast = lastCredible - thickBin;
+    double directionSign;
+    if (spanBins > 0 && (fromFirst - fromLast).abs() > spanBins * 0.08) {
+      directionSign = fromFirst < fromLast ? 1.0 : -1.0;
     } else {
+      final quarter = math.max(1, (spanBins * 0.25).round());
+      double endMean(int start, int end) {
+        var sum = 0.0;
+        var n = 0;
+        for (var b = start; b <= end && b < bins; b++) {
+          if (thickness[b] < minCredible) continue;
+          sum += thickness[b];
+          n++;
+        }
+        return n == 0 ? 0 : sum / n;
+      }
+
+      final leftMean = endMean(firstCredible, firstCredible + quarter - 1);
+      final rightMean = endMean(lastCredible - quarter + 1, lastCredible);
       directionSign = leftMean >= rightMean ? 1.0 : -1.0;
     }
     final tipDirX = dirX * directionSign;
     final tipDirY = dirY * directionSign;
     final phaseX = -tipDirY;
     final phaseY = tipDirX;
+    final tipBin = directionSign > 0 ? lastCredible : firstCredible;
+    final headBin = directionSign > 0 ? firstCredible : lastCredible;
 
-    var tipT = double.negativeInfinity;
-    var tipX = centerX;
-    var tipY = centerY;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        final t = (x - centerX) * tipDirX + (y - centerY) * tipDirY;
-        if (t > tipT) {
-          tipT = t;
-          tipX = x.toDouble();
-          tipY = y.toDouble();
-        }
+    // Tip reference: outermost silhouette pixel along the tip axis among the
+    // credible key bins (thin stray branches beyond the tip are ignored).
+    var tipS = double.negativeInfinity;
+    var headS = double.infinity;
+    var tipX = double.nan;
+    var tipY = double.nan;
+    for (var i = 0; i < pixelCount; i++) {
+      final b = binOfPixel(i);
+      if (b < firstCredible || b > lastCredible) continue;
+      final dx = pixelX[i] - cX;
+      final dy = pixelY[i] - cY;
+      final s = dx * tipDirX + dy * tipDirY;
+      if (s > tipS) {
+        tipS = s;
+        tipX = pixelX[i].toDouble();
+        tipY = pixelY[i].toDouble();
       }
+      if (s < headS) headS = s;
     }
-    // The segmenter works inside an inset window; touching that window is
-    // how a clipped blade tip presents itself. Only the tip end is checked,
-    // so fingers or a keychain crossing the boundary near the head remain
-    // acceptable.
+    if (!tipS.isFinite || !headS.isFinite) {
+      reject('noTip', '');
+      return null;
+    }
+    final keyLength = tipS - headS;
+
+    double binS(int b) {
+      final u = minU + b / (bins - 1) * spanU;
+      return u * directionSign;
+    }
+
+    // Blade shaft thickness: lower quartile of the credible bins in the
+    // tip-side 60 % of the key, which lies on the blade even when a wide
+    // bow or the hand holding it occupies the head end.
+    positive = <double>[];
+    final tipSideSpan = ((lastCredible - firstCredible) * 0.40).round();
+    final tipHalfStart = directionSign > 0
+        ? math.max(firstCredible, lastCredible - tipSideSpan)
+        : firstCredible;
+    final tipHalfEnd = directionSign > 0
+        ? lastCredible
+        : math.min(lastCredible, firstCredible + tipSideSpan);
+    for (var b = tipHalfStart; b <= tipHalfEnd; b++) {
+      if (thickness[b] >= minCredible) positive.add(thickness[b]);
+    }
+    final bladeThickness = positive.isEmpty
+        ? shaftExtent
+        : math.max(4.0, quantile(positive, 0.25));
+    shaftExtent = bladeThickness;
+    const double minBladeThickness = 12.0;
+    if (bladeThickness < minBladeThickness) {
+      reject('thinBlade', 'shaft=${bladeThickness.toStringAsFixed(1)}');
+      return null;
+    }
+
+    // Blade end (shoulder): first sustained widening from the shaft into the
+    // bow/head when walking from the tip. If the head is hidden or narrow the
+    // key end itself bounds the scan.
+    final widenThreshold = bladeThickness * 1.45;
+    final widenRunRequired = math.max(4, (bins * 0.07).round());
+    var shoulderBin = headBin;
+    var widenRun = 0;
+    var widenStart = -1;
+    final towardHead = directionSign > 0 ? -1 : 1;
+    var b = tipBin;
+    while (true) {
+      if (thickness[b] > widenThreshold) {
+        if (widenRun == 0) widenStart = b;
+        widenRun++;
+      } else if (widenRun > 0) {
+        // Keep the widened run nearest the head (the bow/shoulder): a tooth
+        // is a short bump, while the head is a sustained wide end region.
+        if (widenRun >= widenRunRequired) shoulderBin = widenStart;
+        widenRun = 0;
+      }
+      if (b == headBin) break;
+      b += towardHead;
+    }
+    if (widenRun >= widenRunRequired) shoulderBin = widenStart;
+    final shoulderS = shoulderBin == headBin ? headS : binS(shoulderBin);
+    final bladeLength = tipS - shoulderS;
+
+    // Minimum and maximum scan distances: reject tiny/stub fragments, and
+    // keep the tip-anchored scan length proportional to the measured blade
+    // shaft thickness. Using the shaft (not the shoulder position) keeps the
+    // window stable when a finger or the wide bow hides the blade end, and
+    // bounds the scan so a tiny mask can never become a full-size descriptor.
+    final minBladeLength = math.max(60.0, bladeThickness * 2.0);
+    if (bladeLength < minBladeLength) {
+      reject(
+        'shortBlade',
+        'blade=${bladeLength.toStringAsFixed(1)} min=${minBladeLength.toStringAsFixed(1)} shaft=${bladeThickness.toStringAsFixed(1)} shoulder=$shoulderBin head=$headBin tip=$tipBin first=$firstCredible last=$lastCredible thick=$thickBin maxTh=$maxThickness minCred=${minCredible.toStringAsFixed(1)} dir=$directionSign',
+      );
+      return null;
+    }
     final inset = segmenter.insetFraction;
     final bx0 = (width * inset).round().clamp(0, width - 1).toDouble();
     final by0 = (height * inset).round().clamp(0, height - 1).toDouble();
     final bx1 = (width * (1 - inset)).round().clamp(0, width - 1).toDouble();
     final by1 = (height * (1 - inset)).round().clamp(0, height - 1).toDouble();
+    const scanShaftRatio = 4.2;
+    final maxWindow = bladeThickness * 8.5;
+    // Length available inside the guide for the window start along the axis
+    // line through the centroid, so a key held low in the guide clamps the
+    // window instead of failing as clipped when the head crosses the border.
+    const edgeMargin = 3.0;
+    var minStartS = double.negativeInfinity;
+    if (tipDirX > 1e-6) {
+      minStartS = math.max(minStartS, (bx0 + edgeMargin - cX) / tipDirX);
+    } else if (tipDirX < -1e-6) {
+      minStartS = math.max(minStartS, (bx1 - edgeMargin - cX) / tipDirX);
+    }
+    if (tipDirY > 1e-6) {
+      minStartS = math.max(minStartS, (by0 + edgeMargin - cY) / tipDirY);
+    } else if (tipDirY < -1e-6) {
+      minStartS = math.max(minStartS, (by1 - edgeMargin - cY) / tipDirY);
+    }
+    var availableLength = minStartS.isFinite ? tipS - minStartS : keyLength;
+    if (!availableLength.isFinite || availableLength < 0) {
+      availableLength = 0;
+    }
+    var windowLength = math.min(keyLength, bladeThickness * scanShaftRatio);
+    windowLength = math.min(windowLength, maxWindow);
+    // Do not run far past the detected blade end into the bow/shoulder: the
+    // shaft-proportional length stays stable for flat or occluded heads, and
+    // this cap only trims clearly excessive overrun into the head.
+    windowLength = math.min(windowLength, bladeLength + bladeThickness * 0.35);
+    windowLength = math.min(windowLength, availableLength);
+    const minWindowLength = 60.0;
+    if (windowLength < minWindowLength || windowLength < bladeThickness * 2.4) {
+      reject(
+        'tinyWindow',
+        'window=${windowLength.toStringAsFixed(1)} shaft=${bladeThickness.toStringAsFixed(1)} avail=${availableLength.toStringAsFixed(1)}',
+      );
+      return null;
+    }
+    final startS = tipS - windowLength;
+    final centerS = tipS - windowLength / 2.0;
+
+    // Blade centre across the axis: median of the run centres over the
+    // scanned window, robust to detached branches sharing a bin.
+    final centres = <double>[];
+    final halfBin = spanU / (bins - 1) / 2.0;
+    for (var bin = firstCredible; bin <= lastCredible; bin++) {
+      if (thickness[bin] < minCredible) continue;
+      final s = binS(bin);
+      if (s < startS + halfBin || s > tipS - halfBin) continue;
+      centres.add(runCentreV[bin] * directionSign);
+    }
+    if (centres.isEmpty) {
+      reject('noCentre', '');
+      return null;
+    }
+    centres.sort();
+    final centerV = centres[centres.length ~/ 2];
+
+    // Clipping: only the blade tip and the scanned window start matter, so a
+    // hand or keyring crossing the guide near the head stays acceptable.
     const boundaryMargin = 2.0;
     final tipNearBoundary =
         tipX <= bx0 + boundaryMargin ||
         tipY <= by0 + boundaryMargin ||
         tipX >= bx1 - boundaryMargin ||
         tipY >= by1 - boundaryMargin;
-    final windowLength = math.min(spanU, math.max(8.0, shaftExtent * 4.5));
-    final extendedLength = math.min(spanU, math.max(8.0, shaftExtent * 12.0));
-    final startT = tipT - windowLength;
-    final centerT = tipT - windowLength / 2.0;
-    final extendedStartT = tipT - extendedLength;
-    final extendedCenterT = tipT - extendedLength / 2.0;
-    // Only the blade-axis extent is checked for clipping. The square window
-    // is deliberately taller than the blade, and its background corners may
-    // legitimately fall outside the guide without clipping any teeth.
-    final startX = centerX + startT * tipDirX;
-    final startY = centerY + startT * tipDirY;
+    final startX = cX + startS * tipDirX;
+    final startY = cY + startS * tipDirY;
     final windowClipped =
         startX <= bx0 + boundaryMargin ||
         startY <= by0 + boundaryMargin ||
         startX >= bx1 - boundaryMargin ||
         startY >= by1 - boundaryMargin;
+    if (kKeyDiagnostics) {
+      debugPrint(
+        '[KeyGeometry] bladeSpan tip=(${tipX.toStringAsFixed(1)},${tipY.toStringAsFixed(1)}) '
+        'blade=${bladeLength.toStringAsFixed(1)} window=${windowLength.toStringAsFixed(1)} '
+        'key=${keyLength.toStringAsFixed(1)} shaft=${bladeThickness.toStringAsFixed(1)} '
+        'bins=$firstCredible..$lastCredible tipBin=$tipBin headBin=$headBin '
+        'shoulderBin=$shoulderBin thickBin=$thickBin',
+      );
+    }
     if (kKeyDiagnostics && (tipNearBoundary || windowClipped)) {
       debugPrint(
         '[KeyGeometry] clippedCheck tipNear=$tipNearBoundary '
@@ -634,53 +974,40 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         '${tipY.toStringAsFixed(1)}) start=(${startX.toStringAsFixed(1)},'
         '${startY.toStringAsFixed(1)}) bounds=($bx0,$by0)-($bx1,$by1) '
         'windowLength=${windowLength.toStringAsFixed(1)} '
-        'spanU=${spanU.toStringAsFixed(1)} '
-        'bins=$firstBin..$lastBin thickBin='
-        '${(thickWeightedBin / math.max(1, thickWeight)).toStringAsFixed(1)} '
-        'leftMean=${leftMean.toStringAsFixed(1)} '
-        'rightMean=${rightMean.toStringAsFixed(1)} '
-        'dir=(${tipDirX.toStringAsFixed(2)},${tipDirY.toStringAsFixed(2)})',
+        'bladeLength=${bladeLength.toStringAsFixed(1)} '
+        'keyLength=${keyLength.toStringAsFixed(1)} '
+        'shaft=${bladeThickness.toStringAsFixed(1)}',
       );
     }
-    var minV = double.infinity;
-    var maxV = double.negativeInfinity;
-    var extendedMinV = double.infinity;
-    var extendedMaxV = double.negativeInfinity;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        if (mask[y * width + x] == 0) continue;
-        final dx = x - centerX;
-        final dy = y - centerY;
-        final t = dx * tipDirX + dy * tipDirY;
-        if (t < extendedStartT) continue;
-        final v = dx * phaseX + dy * phaseY;
-        if (v < extendedMinV) extendedMinV = v;
-        if (v > extendedMaxV) extendedMaxV = v;
-        if (t < startT) continue;
-        if (v < minV) minV = v;
-        if (v > maxV) maxV = v;
-      }
-    }
-    if (!minV.isFinite || !maxV.isFinite) return null;
-    if (!extendedMinV.isFinite || !extendedMaxV.isFinite) return null;
-    final centerV = (minV + maxV) / 2.0;
-    final extendedCenterV = (extendedMinV + extendedMaxV) / 2.0;
+
     final baseWindowSize = math.max(16.0, windowLength / 0.94);
+    final extendedLength = math.min(
+      keyLength,
+      math.max(windowLength, bladeThickness * 12.0),
+    );
+    final extendedCenterS = tipS - extendedLength / 2.0;
+    final pivotX = cX + centerS * tipDirX + centerV * phaseX;
+    final pivotY = cY + centerS * tipDirY + centerV * phaseY;
     var frameTipDirX = tipDirX;
     var frameTipDirY = tipDirY;
     var framePhaseX = phaseX;
     var framePhaseY = phaseY;
-    final pivotX = centerX + centerT * tipDirX + centerV * phaseX;
-    final pivotY = centerY + centerT * tipDirY + centerV * phaseY;
     var frameCenterX = pivotX;
     var frameCenterY = pivotY;
-    var extendedFrameCenterX =
-        centerX + extendedCenterT * tipDirX + extendedCenterV * phaseX;
-    var extendedFrameCenterY =
-        centerY + extendedCenterT * tipDirY + extendedCenterV * phaseY;
+    final extendedFrameCenterX =
+        cX + extendedCenterS * tipDirX + centerV * phaseX;
+    final extendedFrameCenterY =
+        cY + extendedCenterS * tipDirY + centerV * phaseY;
+
     // Follow the central groove/ridge of the blade when it is visible: it is
     // a more stable axis reference than the silhouette alone (teeth notches
     // and hand/background residue bias the PCA axis slightly).
+    final sampleTs = <double>[];
+    const midlineSamples = 28;
+    for (var i = 0; i < midlineSamples; i++) {
+      final fraction = 0.08 + 0.80 * i / (midlineSamples - 1);
+      sampleTs.add(tipS - fraction * windowLength - centerS);
+    }
     final midline = _refineBladeMidline(
       guide,
       mask,
@@ -690,14 +1017,8 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       tipDirY,
       phaseX,
       phaseY,
-      shaftExtent,
-      thickness,
-      firstBin,
-      lastBin,
-      minU,
-      spanU,
-      directionSign,
-      centerT,
+      bladeThickness,
+      sampleTs,
     );
     if (midline != null) {
       final cosA = math.cos(midline.angleDelta);
@@ -714,8 +1035,8 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       frameCenterY = pivotY + midline.offset * rotatedPhaseY;
       final ex = extendedFrameCenterX - pivotX;
       final ey = extendedFrameCenterY - pivotY;
-      extendedFrameCenterX = frameCenterX + ex * cosA - ey * sinA;
-      extendedFrameCenterY = frameCenterY + ex * sinA + ey * cosA;
+      final rotatedExtendedX = frameCenterX + ex * cosA - ey * sinA;
+      final rotatedExtendedY = frameCenterY + ex * sinA + ey * cosA;
       if (kKeyDiagnostics) {
         debugPrint(
           '[KeyGeometry] midline deltaDeg='
@@ -724,6 +1045,22 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           'ridge=${midline.ridge.toStringAsFixed(1)}',
         );
       }
+      return _BladeFrame(
+        centerX: frameCenterX,
+        centerY: frameCenterY,
+        tipDirX: frameTipDirX,
+        tipDirY: frameTipDirY,
+        phaseX: framePhaseX,
+        phaseY: framePhaseY,
+        windowSize: baseWindowSize,
+        clipped: tipNearBoundary || windowClipped,
+        shearSlope: 0,
+        shearIntercept: _geometryGridSize / 2.0,
+        spineSide: KeySpineSide.none,
+        extendedCenterX: rotatedExtendedX,
+        extendedCenterY: rotatedExtendedY,
+        extendedWindowSize: math.max(16.0, extendedLength / 0.94),
+      );
     }
     return _BladeFrame(
       centerX: frameCenterX,
@@ -761,70 +1098,9 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     double phaseX,
     double phaseY,
     double shaftExtent,
-    List<double> thickness,
-    int firstBin,
-    int lastBin,
-    double minU,
-    double spanU,
-    double directionSign,
-    double centerT,
+    List<double> sampleTs,
   ) {
-    const bins = 128;
-    if (lastBin <= firstBin || spanU <= 0 || shaftExtent <= 0) return null;
-    final tipBin = directionSign >= 0 ? lastBin : firstBin;
-    final step = directionSign >= 0 ? -1 : 1;
-    final binCount = lastBin - firstBin + 1;
-    final skipTip = math.max(2, (binCount * 0.06).round());
-    final rawTs = <double>[];
-    var thickRun = 0;
-    for (
-      var i = tipBin + step * skipTip;
-      i >= firstBin && i <= lastBin;
-      i += step
-    ) {
-      final value = thickness[i];
-      if (value <= 0) continue;
-      if (value > shaftExtent * 1.5) {
-        thickRun++;
-        if (thickRun >= 2) break;
-        continue;
-      }
-      thickRun = 0;
-      final u = minU + i / (bins - 1) * spanU;
-      rawTs.add(u * directionSign - centerT);
-    }
-    if (rawTs.length < 8) {
-      // Fallback for silhouettes whose thickness profile is noisy (for
-      // example extra fragments near the blade): sample the first 55 % of
-      // the key length from the tip, which covers the blade body.
-      rawTs.clear();
-      final maxSteps = math.max(12, (binCount * 0.55).round());
-      var steps = 0;
-      for (
-        var i = tipBin + step * skipTip;
-        i >= firstBin && i <= lastBin && steps < maxSteps;
-        i += step
-      ) {
-        steps++;
-        if (thickness[i] <= 0) continue;
-        final u = minU + i / (bins - 1) * spanU;
-        rawTs.add(u * directionSign - centerT);
-      }
-    }
-    if (rawTs.length < 8) {
-      if (kKeyDiagnostics) {
-        debugPrint('[KeyGeometry] midlineSkip sparse=${rawTs.length}');
-      }
-      return null;
-    }
-    rawTs.sort();
-    final stride = math.max(1, rawTs.length ~/ 36);
-    final sampleTs = <double>[];
-    for (var i = 0; i < rawTs.length; i += stride) {
-      sampleTs.add(rawTs[i]);
-    }
-    if (sampleTs.length < 8) return null;
-
+    if (sampleTs.length < 6 || shaftExtent <= 0) return null;
     final width = guide.width;
     final height = guide.height;
     final rgb = guide.rgb;
@@ -1177,6 +1453,46 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         if (maxCoverage <= 0.001) continue;
 
         final outIndex = oy * outputSize + ox;
+        if (segmentation.focusSegmented) {
+          // The focus mask is the authoritative silhouette: supersample its
+          // antialiased coverage instead of re-testing colours, which used to
+          // bite dark metal chunks out of the blade edge where the metal
+          // happened to match a background colour cluster.
+          var coverageSum = 0.0;
+          var lumaSum = 0.0;
+          var weightSum = 0.0;
+          for (final dy in subpixelOffsets) {
+            for (final dx in subpixelOffsets) {
+              final samplePoint = outputToGuide(ox + 0.5 + dx, oy + 0.5 + dy);
+              final cov = _maskCoverage(
+                guideMask,
+                guide.width,
+                guide.height,
+                samplePoint.gx,
+                samplePoint.gy,
+              );
+              if (cov <= 0) continue;
+              coverageSum += cov;
+              if (cov < 0.2) continue;
+              final sx = crop.sourceX(samplePoint.gx);
+              final sy = crop.sourceY(samplePoint.gy);
+              final packed = source.sampleBilinearPacked(sx, sy);
+              final r = (packed >> 16) & 0xFF;
+              final g = (packed >> 8) & 0xFF;
+              final b = packed & 0xFF;
+              lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) * cov;
+              weightSum += cov;
+            }
+          }
+          if (coverageSum <= 0) continue;
+          outputMask[outIndex] = (coverageSum * 255 / samplesPerPixel)
+              .round()
+              .clamp(1, 255);
+          luma[outIndex] = weightSum > 0
+              ? lumaSum / weightSum
+              : background[0].toDouble();
+          continue;
+        }
         if (minCoverage >= 0.999) {
           // Clearly inside the selected key: one source sample is enough.
           final sx = crop.sourceX(gx);

@@ -1470,6 +1470,23 @@ void main() {
       },
     );
 
+    test('rejects a tiny fragment instead of scanning it as a key', () {
+      final image = _canvas(background: 226);
+      // A small dark sliver near the crosshair: a fragment of something, far
+      // smaller than any real key. It must not be stretched into a full key
+      // scan ("tiny silhouette" regression).
+      _fillRect(image, 344, 632, 392, 648, const _Rgb(72, 78, 88));
+      final outcome = _process(image);
+      expect(outcome, isA<PreprocessFailure>());
+      final issues = (outcome as PreprocessFailure).quality.issues;
+      expect(
+        issues.contains(CaptureIssue.keyNotFound) ||
+            issues.contains(CaptureIssue.ambiguousMask),
+        isTrue,
+        reason: 'unexpected issues: $issues',
+      );
+    });
+
     test('rejects a wood-grain surface with no key', () {
       final wood = _canvas(background: 190);
       for (var y = 0; y < wood.height; y++) {
