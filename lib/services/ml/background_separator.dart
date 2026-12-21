@@ -76,20 +76,21 @@ class BackgroundPlane {
 ///
 /// The border ring contributes several colour clusters for busy surfaces, and
 /// the fitted [plane] follows the dominant border colour across the guide.
-/// Pixels explained by either model (or by the shadow rules) are background.
+/// A pixel is background when both its luminance and its colour channels are
+/// close to the plane (or to a border cluster), or when it is a cast shadow
+/// with the same chromaticity as the background.
 class KeyBackground {
   const KeyBackground({
     required this.clusters,
     this.shadowMaxLumaDrop = defaultShadowMaxLumaDrop,
     this.plane,
     this.lumaTolerance = defaultLumaTolerance,
-    this.colorTolerance = defaultColorTolerance,
+    this.chromaTolerance = defaultChromaTolerance,
   });
 
   static const double defaultLumaTolerance = 24.0;
-  static const double defaultColorTolerance = 40.0;
+  static const double defaultChromaTolerance = 0.075;
   static const double defaultShadowMaxLumaDrop = 76.0;
-  static const double shadowChromaTolerance = 0.045;
 
   final List<KeyColorCluster> clusters;
 
@@ -103,18 +104,43 @@ class KeyBackground {
   /// Adaptive tolerances computed from the border ring residual noise and
   /// texture energy by [BackgroundSeparator].
   final double lumaTolerance;
-  final double colorTolerance;
+
+  /// Maximum per-channel difference of normalised chromaticity `(r, g, b) /
+  /// (r + g + b)` allowed for a pixel to be considered background.
+  final double chromaTolerance;
 
   static double _luma(num r, num g, num b) => 0.299 * r + 0.587 * g + 0.114 * b;
 
+  static double _maxChromaDelta(
+    int r,
+    int g,
+    int b,
+    double refR,
+    double refG,
+    double refB,
+  ) {
+    final sampleSum = math.max(1.0, r + g + b + 0.0);
+    final referenceSum = math.max(1.0, refR + refG + refB);
+    var delta = (r / sampleSum - refR / referenceSum).abs();
+    var other = (g / sampleSum - refG / referenceSum).abs();
+    if (other > delta) delta = other;
+    other = (b / sampleSum - refB / referenceSum).abs();
+    if (other > delta) delta = other;
+    return delta;
+  }
+
   bool _clusterExplained(KeyColorCluster cluster, int r, int g, int b) {
     final sampleLuma = _luma(r, g, b);
-    if ((sampleLuma - cluster.luma).abs() <= lumaTolerance) return true;
-    final maxColorDelta = math.max(
-      (r - cluster.red).abs(),
-      math.max((g - cluster.green).abs(), (b - cluster.blue).abs()),
-    );
-    return maxColorDelta <= colorTolerance;
+    if ((sampleLuma - cluster.luma).abs() > lumaTolerance) return false;
+    return _maxChromaDelta(
+          r,
+          g,
+          b,
+          cluster.red.toDouble(),
+          cluster.green.toDouble(),
+          cluster.blue.toDouble(),
+        ) <=
+        chromaTolerance;
   }
 
   bool _shadowLikeAgainst(
@@ -129,17 +155,15 @@ class KeyBackground {
     final sampleLuma = _luma(r, g, b);
     final drop = referenceLuma - sampleLuma;
     if (drop <= lumaTolerance || drop > shadowMaxLumaDrop) return false;
-    final sampleSum = math.max(1, r + g + b);
-    final referenceSum = math.max(
-      1.0,
-      referenceRed + referenceGreen + referenceBlue,
-    );
-    final redDiff = (r / sampleSum - referenceRed / referenceSum).abs();
-    final greenDiff = (g / sampleSum - referenceGreen / referenceSum).abs();
-    final blueDiff = (b / sampleSum - referenceBlue / referenceSum).abs();
-    return redDiff <= shadowChromaTolerance &&
-        greenDiff <= shadowChromaTolerance &&
-        blueDiff <= shadowChromaTolerance;
+    return _maxChromaDelta(
+          r,
+          g,
+          b,
+          referenceRed,
+          referenceGreen,
+          referenceBlue,
+        ) <=
+        chromaTolerance;
   }
 
   bool isShadowLike(int r, int g, int b) {
@@ -190,12 +214,12 @@ class KeyBackground {
       final clampedB = pb.clamp(0.0, 255.0);
       final sampleLuma = _luma(r, g, b);
       final modelLuma = _luma(clampedR, clampedG, clampedB);
-      if ((sampleLuma - modelLuma).abs() <= lumaTolerance) return false;
-      final maxColorDelta = math.max(
-        (r - clampedR).abs(),
-        math.max((g - clampedG).abs(), (b - clampedB).abs()),
-      );
-      if (maxColorDelta <= colorTolerance) return false;
+      final lumaClose = (sampleLuma - modelLuma).abs() <= lumaTolerance;
+      if (lumaClose &&
+          _maxChromaDelta(r, g, b, clampedR, clampedG, clampedB) <=
+              chromaTolerance) {
+        return false;
+      }
       if (_shadowLikeAgainst(
         modelLuma,
         clampedR,
@@ -220,7 +244,6 @@ class BackgroundSeparation {
     required this.background,
     required this.shadowPixels,
     required this.shadowRatio,
-    required this.grownFraction,
     required this.ringInlierFraction,
     required this.ringCoverage,
     required this.planeRms,
@@ -233,10 +256,6 @@ class BackgroundSeparation {
   final KeyBackground background;
   final int shadowPixels;
   final double shadowRatio;
-
-  /// Fraction of region pixels absorbed from the foreground into the
-  /// background by the edge-gated border growth.
-  final double grownFraction;
 
   /// Fraction of border ring pixels that fit the local background plane.
   final double ringInlierFraction;
@@ -259,33 +278,29 @@ class BackgroundSeparation {
 /// 1. Fits a robust local colour plane to the border ring (handles lighting
 ///    gradients and vignetting) and measures residual noise and texture.
 /// 2. Builds border colour clusters for patterned / multi-colour backgrounds.
-/// 3. Classifies pixels with the local plane and clusters using adaptive
-///    tolerances, keeping cast shadows as background.
-/// 4. Grows the background from the border into weak-gradient, colour-continuous
-///    foreground pixels so textured surfaces that drift from the plane model
-///    do not become false key material. Edges of the key act as barriers.
+/// 3. Classifies pixels against the local plane and clusters using adaptive
+///    tolerances, requiring both luminance and colour-channel agreement so a
+///    key that shares the background brightness but not its hue stays
+///    foreground. Cast shadows with the background chromaticity remain
+///    background.
+///
+/// The classifier is deliberately pure per-pixel: there is no region growth
+/// that could leak across soft focus/camera-blurred key edges on textured
+/// backgrounds (black fabric, wood grain), which used to eat the silhouette.
 class BackgroundSeparator {
   const BackgroundSeparator({
     this.lumaToleranceFloor = 24.0,
-    this.colorToleranceFloor = 40.0,
-    this.maxLumaTolerance = 52.0,
-    this.maxColorTolerance = 72.0,
+    this.maxLumaTolerance = 40.0,
+    this.chromaToleranceFloor = 0.05,
+    this.maxChromaTolerance = 0.085,
     this.ringFraction = 0.06,
-    this.driftFloor = 18.0,
-    this.edgeGateFloor = 18.0,
-    this.maxEdgeGate = 48.0,
-    this.maxDrift = 30.0,
   });
 
   final double lumaToleranceFloor;
-  final double colorToleranceFloor;
   final double maxLumaTolerance;
-  final double maxColorTolerance;
+  final double chromaToleranceFloor;
+  final double maxChromaTolerance;
   final double ringFraction;
-  final double driftFloor;
-  final double edgeGateFloor;
-  final double maxEdgeGate;
-  final double maxDrift;
 
   BackgroundSeparation separate(
     RgbImageData image, {
@@ -316,7 +331,7 @@ class BackgroundSeparator {
       ),
     );
 
-    // --- Border ring samples (every 2 px) for the robust plane fit. -------
+    // --- Border ring samples (every 3 x 2 px) for the robust plane fit. ---
     final sampleIdx = <int>[];
     void addSample(int x, int y) => sampleIdx.add(y * width + x);
     for (var x = x0; x <= x1; x += 3) {
@@ -494,7 +509,7 @@ class BackgroundSeparator {
     var ringPixels = 0;
     var ringInliers = 0;
     var lumaSqSum = 0.0;
-    var colorSqSum = 0.0;
+    var chromaSqSum = 0.0;
     final ringRowGroups = _ringRowGroups(x0, y0, x1, y1, ring);
 
     void collectStatsRow(int y, int startX, int endX) {
@@ -530,10 +545,12 @@ class BackgroundSeparator {
         ringInliers++;
         final dl = luma - (0.299 * pr + 0.587 * pg + 0.114 * pb);
         lumaSqSum += dl * dl;
-        final rOff = r - pr;
-        final gOff = g - pg;
-        final bOff = b - pb;
-        colorSqSum += (rOff * rOff + gOff * gOff + bOff * bOff) / 3.0;
+        final sampleSum = math.max(1.0, r + g + b + 0.0);
+        final planeSum = math.max(1.0, pr + pg + pb);
+        final drc = r / sampleSum - pr / planeSum;
+        final dgc = g / sampleSum - pg / planeSum;
+        final dbc = b / sampleSum - pb / planeSum;
+        chromaSqSum += (drc * drc + dgc * dgc + dbc * dbc) / 3.0;
       }
     }
 
@@ -545,9 +562,9 @@ class BackgroundSeparator {
     final planeRms = ringInliers == 0
         ? 0.0
         : math.sqrt(lumaSqSum / ringInliers);
-    final sigmaColor = ringInliers == 0
+    final chromaSigma = ringInliers == 0
         ? 0.0
-        : math.sqrt(colorSqSum / ringInliers);
+        : math.sqrt(chromaSqSum / ringInliers);
 
     var textureSum = 0.0;
     var textureCount = 0;
@@ -574,24 +591,12 @@ class BackgroundSeparator {
     }
     final texture = textureCount == 0 ? 0.0 : textureSum / textureCount;
 
-    final lumaTolerance = (lumaToleranceFloor + 2.0 * planeRms + 1.25 * texture)
+    final lumaTolerance = (lumaToleranceFloor + 1.0 * planeRms + 0.75 * texture)
         .clamp(lumaToleranceFloor, maxLumaTolerance)
         .toDouble();
-    final colorTolerance =
-        (colorToleranceFloor + 1.5 * sigmaColor + 1.25 * texture)
-            .clamp(colorToleranceFloor, maxColorTolerance)
-            .toDouble();
-    final edgeGate = (edgeGateFloor + 2.0 * planeRms + 2.0 * texture)
-        .clamp(edgeGateFloor, maxEdgeGate)
+    final chromaTolerance = (chromaToleranceFloor + 2.5 * chromaSigma)
+        .clamp(chromaToleranceFloor, maxChromaTolerance)
         .toDouble();
-    final driftTolerance = (driftFloor + 0.5 * texture + 1.0 * planeRms)
-        .clamp(driftFloor, maxDrift)
-        .toDouble();
-    // Growth only absorbs background texture drifting moderately from the
-    // fitted surface; pixels that deviate far from it belong to the key or an
-    // object, even if their colour happens to be continuous with a pixel that
-    // was classified as a cast shadow near the silhouette.
-    final growthDeviationCap = math.max(lumaTolerance, colorTolerance) * 2.0;
 
     final ringInlierFraction = ringPixels == 0 ? 0.0 : ringInliers / ringPixels;
     final clusters = _buildClusters(
@@ -607,7 +612,7 @@ class BackgroundSeparator {
           KeyBackground.defaultShadowMaxLumaDrop * shadowDropScale,
       plane: plane,
       lumaTolerance: lumaTolerance,
-      colorTolerance: colorTolerance,
+      chromaTolerance: chromaTolerance,
     );
 
     // --- Per-pixel classification. ---------------------------------------
@@ -615,7 +620,6 @@ class BackgroundSeparator {
     final foregroundFlag = Uint8List(total);
     final shadowDropLimit = background.shadowMaxLumaDrop;
     var shadowPixels = 0;
-    const shadowChroma = KeyBackground.shadowChromaTolerance;
     for (var y = y0; y <= y1; y++) {
       final v = (y - centerY) / halfH;
       final rBase = rO + rY * v;
@@ -629,69 +633,64 @@ class BackgroundSeparator {
         final r = rgb[i3];
         final g = rgb[i3 + 1];
         final b = rgb[i3 + 2];
-        final luma = 0.299 * r + 0.587 * g + 0.114 * b;
-        lumaMap[idx] = luma;
         final pr = rBase + rX * u;
         final pg = gBase + gX * u;
         final pb = bBase + bX * u;
         u += uStep;
+        final luma = 0.299 * r + 0.587 * g + 0.114 * b;
         final planeLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
         final dl = luma - planeLuma;
-        var dc = r - pr;
-        if (dc < 0) dc = -dc;
-        var off = g - pg;
-        if (off < 0) off = -off;
-        if (off > dc) dc = off;
-        off = b - pb;
-        if (off < 0) off = -off;
-        if (off > dc) dc = off;
         final dlAbs = dl < 0 ? -dl : dl;
-        var isBackground = dlAbs <= lumaTolerance || dc <= colorTolerance;
+        final clampedR = pr.clamp(0.0, 255.0);
+        final clampedG = pg.clamp(0.0, 255.0);
+        final clampedB = pb.clamp(0.0, 255.0);
+        final sampleSum = math.max(1.0, r + g + b + 0.0);
+        final planeSum = math.max(1.0, clampedR + clampedG + clampedB);
+        // Chromaticity distance between the pixel and the local plane.
+        var chromaDelta = (r / sampleSum - clampedR / planeSum).abs();
+        var chromaOff = (g / sampleSum - clampedG / planeSum).abs();
+        if (chromaOff > chromaDelta) chromaDelta = chromaOff;
+        chromaOff = (b / sampleSum - clampedB / planeSum).abs();
+        if (chromaOff > chromaDelta) chromaDelta = chromaOff;
+        // Background needs both luminance and chromaticity agreement with
+        // the local surface; a key that shares the background brightness but
+        // not its hue (brass on dark fabric, for example) stays foreground.
+        var isBackground =
+            dlAbs <= lumaTolerance && chromaDelta <= chromaTolerance;
         if (!isBackground) {
           // Cast shadow of the local background surface: darker luma but the
           // same chromaticity, within the scaled drop limit.
           final drop = -dl;
-          if (drop > lumaTolerance && drop <= shadowDropLimit) {
-            final clampedR = pr.clamp(0.0, 255.0);
-            final clampedG = pg.clamp(0.0, 255.0);
-            final clampedB = pb.clamp(0.0, 255.0);
-            final sampleSum = math.max(1, r + g + b);
-            final planeSum = math.max(1.0, clampedR + clampedG + clampedB);
-            if ((r / sampleSum - clampedR / planeSum).abs() <= shadowChroma &&
-                (g / sampleSum - clampedG / planeSum).abs() <= shadowChroma &&
-                (b / sampleSum - clampedB / planeSum).abs() <= shadowChroma) {
-              isBackground = true;
-              shadowPixels++;
-            }
+          if (drop > lumaTolerance &&
+              drop <= shadowDropLimit &&
+              chromaDelta <= chromaTolerance) {
+            isBackground = true;
+            shadowPixels++;
           }
         }
         if (!isBackground) {
           var clusterExplained = false;
           for (final cluster in clusters) {
-            if ((luma - cluster.luma).abs() <= lumaTolerance) {
-              clusterExplained = true;
-              break;
-            }
-            var maxDelta = r - cluster.red;
-            if (maxDelta < 0) maxDelta = -maxDelta;
-            var clusterOff = g - cluster.green;
-            if (clusterOff < 0) clusterOff = -clusterOff;
-            if (clusterOff > maxDelta) maxDelta = clusterOff;
-            clusterOff = b - cluster.blue;
-            if (clusterOff < 0) clusterOff = -clusterOff;
-            if (clusterOff > maxDelta) maxDelta = clusterOff;
-            if (maxDelta <= colorTolerance) {
+            if ((luma - cluster.luma).abs() > lumaTolerance) continue;
+            final clusterSum = math.max(
+              1.0,
+              (cluster.red + cluster.green + cluster.blue).toDouble(),
+            );
+            var cDelta = (r / sampleSum - cluster.red / clusterSum).abs();
+            var cOff = (g / sampleSum - cluster.green / clusterSum).abs();
+            if (cOff > cDelta) cDelta = cOff;
+            cOff = (b / sampleSum - cluster.blue / clusterSum).abs();
+            if (cOff > cDelta) cDelta = cOff;
+            if (cDelta <= chromaTolerance) {
               clusterExplained = true;
               break;
             }
           }
-          if (!clusterExplained) {
-            if (background.isShadowLike(r, g, b)) {
-              isBackground = true;
-              shadowPixels++;
-            }
-          } else {
+          if (clusterExplained) {
             isBackground = true;
+          } else if (background.isShadowLike(r, g, b)) {
+            isBackground = true;
+            shadowPixels++;
           }
         }
         if (isBackground) {
@@ -712,116 +711,6 @@ class BackgroundSeparator {
       }
     }
 
-    // --- Edge-gated background growth from the border. --------------------
-    final queue = Int32List(regionPixels);
-    final queued = Uint8List(total);
-    var tail = 0;
-    bool hasBackgroundNeighbour(int x, int y) {
-      final idx = y * width + x;
-      if (x > x0 && isBg[idx - 1] != 0) return true;
-      if (x < x1 && isBg[idx + 1] != 0) return true;
-      if (y > y0 && isBg[idx - width] != 0) return true;
-      if (y < y1 && isBg[idx + width] != 0) return true;
-      return false;
-    }
-
-    for (var y = y0; y <= y1; y++) {
-      final row = y * width;
-      for (var x = x0; x <= x1; x++) {
-        final idx = row + x;
-        if (foregroundFlag[idx] == 0) continue;
-        if (hasBackgroundNeighbour(x, y)) {
-          queued[idx] = 1;
-          queue[tail++] = idx;
-        }
-      }
-    }
-
-    double gradientAt(int x, int y) {
-      final xl = x > x0 ? x - 1 : x0;
-      final xr = x < x1 ? x + 1 : x1;
-      final yu = y > y0 ? y - 1 : y0;
-      final yd = y < y1 ? y + 1 : y1;
-      double at(int px, int py) => lumaMap[py * width + px];
-      final gx =
-          (at(xr, yu) +
-              at(xr, y) +
-              at(xr, yd) -
-              at(xl, yu) -
-              at(xl, y) -
-              at(xl, yd)) /
-          3.0;
-      final gy =
-          (at(xl, yd) +
-              at(x, yd) +
-              at(xr, yd) -
-              at(xl, yu) -
-              at(x, yu) -
-              at(xr, yu)) /
-          3.0;
-      return math.sqrt(gx * gx + gy * gy);
-    }
-
-    var head = 0;
-    var grownPixels = 0;
-    while (head < tail) {
-      final idx = queue[head++];
-      if (isBg[idx] != 0) continue;
-      final x = idx % width;
-      final y = idx ~/ width;
-      final i3 = idx * 3;
-      final r = rgb[i3];
-      final g = rgb[i3 + 1];
-      final b = rgb[i3 + 2];
-      final u = (x - centerX) * uStep;
-      final v = (y - centerY) / halfH;
-      final pr = rO + rX * u + rY * v;
-      final pg = gO + gX * u + gY * v;
-      final pb = bO + bX * u + bY * v;
-      final planeLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
-      final deviation = math.max(
-        (lumaMap[idx] - planeLuma).abs(),
-        math.max((r - pr).abs(), math.max((g - pg).abs(), (b - pb).abs())),
-      );
-      if (deviation > growthDeviationCap) continue;
-      var canGrow = false;
-      bool deltaWithin(int neighbourIdx) {
-        final n3 = neighbourIdx * 3;
-        final delta = math.max(
-          (r - rgb[n3]).abs(),
-          math.max((g - rgb[n3 + 1]).abs(), (b - rgb[n3 + 2]).abs()),
-        );
-        return delta <= driftTolerance;
-      }
-
-      if (x > x0 && isBg[idx - 1] != 0 && deltaWithin(idx - 1)) {
-        canGrow = true;
-      } else if (x < x1 && isBg[idx + 1] != 0 && deltaWithin(idx + 1)) {
-        canGrow = true;
-      } else if (y > y0 && isBg[idx - width] != 0 && deltaWithin(idx - width)) {
-        canGrow = true;
-      } else if (y < y1 && isBg[idx + width] != 0 && deltaWithin(idx + width)) {
-        canGrow = true;
-      }
-      if (!canGrow) continue;
-      if (gradientAt(x, y) > edgeGate) continue;
-      isBg[idx] = 1;
-      foregroundFlag[idx] = 0;
-      grownPixels++;
-
-      void tryEnqueue(int nx, int ny) {
-        final ni = ny * width + nx;
-        if (isBg[ni] != 0 || queued[ni] != 0) return;
-        queued[ni] = 1;
-        queue[tail++] = ni;
-      }
-
-      if (x > x0) tryEnqueue(x - 1, y);
-      if (x < x1) tryEnqueue(x + 1, y);
-      if (y > y0) tryEnqueue(x, y - 1);
-      if (y < y1) tryEnqueue(x, y + 1);
-    }
-
     final foreground = Uint8List(total);
     for (var y = y0; y <= y1; y++) {
       final row = y * width;
@@ -836,13 +725,30 @@ class BackgroundSeparator {
       background: background,
       shadowPixels: shadowPixels,
       shadowRatio: regionPixels == 0 ? 0 : shadowPixels / regionPixels,
-      grownFraction: regionPixels == 0 ? 0 : grownPixels / regionPixels,
       ringInlierFraction: ringInlierFraction,
       ringCoverage: ringPixels == 0 ? 0 : ringBackground / ringPixels,
       planeRms: planeRms,
       textureEnergy: texture,
       regionPixels: regionPixels,
     );
+  }
+
+  static double _chromaDeltaRgb(
+    double r,
+    double g,
+    double b,
+    double otherR,
+    double otherG,
+    double otherB,
+  ) {
+    final sum = math.max(1.0, r + g + b);
+    final otherSum = math.max(1.0, otherR + otherG + otherB);
+    var delta = (r / sum - otherR / otherSum).abs();
+    var other = (g / sum - otherG / otherSum).abs();
+    if (other > delta) delta = other;
+    other = (b / sum - otherB / otherSum).abs();
+    if (other > delta) delta = other;
+    return delta;
   }
 
   /// Splits the border ring into non-overlapping horizontal row groups so the
@@ -943,21 +849,72 @@ class BackgroundSeparator {
       if (counts[i] > 0) usedBins.add(i);
     }
     usedBins.sort((a, b) => counts[b].compareTo(counts[a]));
+
+    // Greedy merge of nearby colour bins so shading or grain that crosses a
+    // quantisation boundary stays in the same background colour family.
+    final mergedCounts = <int>[];
+    final mergedR = <double>[];
+    final mergedG = <double>[];
+    final mergedB = <double>[];
+    final mergedLuma = <double>[];
+    for (final bin in usedBins) {
+      final count = counts[bin];
+      final sr = sums[bin * 3];
+      final sg = sums[bin * 3 + 1];
+      final sb = sums[bin * 3 + 2];
+      final mr = sr / count;
+      final mg = sg / count;
+      final mb = sb / count;
+      final luma = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+      var mergedIndex = -1;
+      for (var i = 0; i < mergedCounts.length; i++) {
+        if ((luma - mergedLuma[i]).abs() > 18.0) continue;
+        if (_chromaDeltaRgb(mr, mg, mb, mergedR[i], mergedG[i], mergedB[i]) >
+            0.035) {
+          continue;
+        }
+        mergedIndex = i;
+        break;
+      }
+      if (mergedIndex < 0) {
+        mergedCounts.add(count);
+        mergedR.add(sr);
+        mergedG.add(sg);
+        mergedB.add(sb);
+        mergedLuma.add(luma);
+      } else {
+        final previous = mergedCounts[mergedIndex];
+        final next = previous + count;
+        mergedCounts[mergedIndex] = next;
+        mergedR[mergedIndex] += sr;
+        mergedG[mergedIndex] += sg;
+        mergedB[mergedIndex] += sb;
+        mergedLuma[mergedIndex] =
+            (0.299 * mergedR[mergedIndex] +
+                0.587 * mergedG[mergedIndex] +
+                0.114 * mergedB[mergedIndex]) /
+            next;
+      }
+    }
+    final order = List<int>.generate(mergedCounts.length, (i) => i)
+      ..sort((a, b) => mergedCounts[b].compareTo(mergedCounts[a]));
     final clusters = <KeyColorCluster>[];
-    if (usedBins.isNotEmpty) {
+    if (order.isNotEmpty) {
       // Compare against the dominant background population (the largest
-      // colour bin or the border pixels that fit the local plane, whichever
+      // colour family or the border pixels that fit the local plane, whichever
       // is larger) so a key or object touching the border is not mistaken
       // for a background colour when the background itself spans a gradient.
-      final dominant = math.max(counts[usedBins.first], anchorCount);
-      for (final bin in usedBins) {
+      final dominant = math.max(mergedCounts[order.first], anchorCount);
+      for (final index in order) {
         if (clusters.length >= 6) break;
-        if (clusters.isNotEmpty && counts[bin] < dominant * 0.22) break;
-        if (counts[bin] < math.max(4, total * 0.015)) continue;
-        final count = counts[bin];
-        final r = (sums[bin * 3] / count).round();
-        final g = (sums[bin * 3 + 1] / count).round();
-        final b = (sums[bin * 3 + 2] / count).round();
+        if (clusters.isNotEmpty && mergedCounts[index] < dominant * 0.22) {
+          break;
+        }
+        if (mergedCounts[index] < math.max(4, total * 0.015)) continue;
+        final count = mergedCounts[index];
+        final r = (mergedR[index] / count).round();
+        final g = (mergedG[index] / count).round();
+        final b = (mergedB[index] / count).round();
         clusters.add(
           KeyColorCluster(
             luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),

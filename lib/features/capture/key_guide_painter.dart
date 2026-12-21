@@ -67,6 +67,46 @@ class KeyGuidePainter extends CustomPainter {
         ..lineTo(corner.$3.dx, corner.$3.dy);
       canvas.drawPath(path, accent);
     }
+
+    // Centre crosshair: the colour sampled under this point guides which
+    // object is cropped as the key. The small gap keeps the exact sample
+    // pixel visible.
+    final centre = rect.center;
+    final arm = (rect.shortestSide * 0.045).clamp(9.0, 16.0).toDouble();
+    final gap = arm * 0.30;
+    final cross = Paint()
+      ..color = color.withAlpha(235)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(centre.dx - arm, centre.dy),
+      Offset(centre.dx - gap, centre.dy),
+      cross,
+    );
+    canvas.drawLine(
+      Offset(centre.dx + gap, centre.dy),
+      Offset(centre.dx + arm, centre.dy),
+      cross,
+    );
+    canvas.drawLine(
+      Offset(centre.dx, centre.dy - arm),
+      Offset(centre.dx, centre.dy - gap),
+      cross,
+    );
+    canvas.drawLine(
+      Offset(centre.dx, centre.dy + gap),
+      Offset(centre.dx, centre.dy + arm),
+      cross,
+    );
+    canvas.drawCircle(
+      centre,
+      gap * 0.75,
+      Paint()
+        ..color = color.withAlpha(200)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
   }
 
   @override

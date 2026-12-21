@@ -63,9 +63,10 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.backgroundTexture = 0,
     this.backgroundCoverage = 1,
     this.backgroundInliers = 1,
-    this.grownFraction = 0,
     this.lumaTolerance = KeyBackground.defaultLumaTolerance,
-    this.colorTolerance = KeyBackground.defaultColorTolerance,
+    this.chromaTolerance = KeyBackground.defaultChromaTolerance,
+    this.centreSeedUsed = false,
+    this.seedColor,
   });
 
   final Uint8List mask;
@@ -99,12 +100,16 @@ class SegmentationSuccess extends SegmentationOutcome {
   /// Fraction of border ring pixels that fit the background plane.
   final double backgroundInliers;
 
-  /// Fraction of guide pixels absorbed as background by border growth.
-  final double grownFraction;
-
   /// Adaptive tolerances used for the local background model.
   final double lumaTolerance;
-  final double colorTolerance;
+  final double chromaTolerance;
+
+  /// True when the object containing the centre crosshair was selected.
+  final bool centreSeedUsed;
+
+  /// Median colour sampled under the centre crosshair, when it was distinct
+  /// from the background and used to guide selection.
+  final KeyColorCluster? seedColor;
 }
 
 class SegmentationFailure extends SegmentationOutcome {
@@ -169,6 +174,35 @@ class KeySegmenter {
     final queue = Int32List(total);
     var nextLabel = 0;
     final components = <_Component>[];
+
+    // The centre crosshair lets the user point at the key to crop. Its median
+    // colour seeds foreground recovery and, above all, picks the component
+    // that contains the crosshair instead of relying only on shape scoring.
+    final centreX = (x0 + x1) ~/ 2;
+    final centreY = (y0 + y1) ~/ 2;
+    final seed = _sampleCentreSeed(mat, centreX, centreY, x0, y0, x1, y1);
+    var seedUsed = false;
+    if (seed != null &&
+        background.isForegroundAt(
+          centreX.toDouble(),
+          centreY.toDouble(),
+          seed.red,
+          seed.green,
+          seed.blue,
+        )) {
+      seedUsed = true;
+      _applySeedOverride(
+        mat,
+        foreground,
+        x0,
+        y0,
+        x1,
+        y1,
+        seed,
+        lumaTolerance: math.min(background.lumaTolerance, 30.0),
+        chromaTolerance: math.min(background.chromaTolerance, 0.055),
+      );
+    }
 
     for (var y = y0; y <= y1; y++) {
       final row = y * width;
@@ -269,6 +303,22 @@ class KeySegmenter {
       }
     }
 
+    var seedLabel = 0;
+    if (seedUsed) {
+      for (var radius = 0; radius <= 3 && seedLabel == 0; radius++) {
+        for (var dy = -radius; dy <= radius && seedLabel == 0; dy++) {
+          for (var dx = -radius; dx <= radius && seedLabel == 0; dx++) {
+            if (dx.abs() != radius && dy.abs() != radius) continue;
+            final nx = centreX + dx;
+            final ny = centreY + dy;
+            if (nx < x0 || nx > x1 || ny < y0 || ny > y1) continue;
+            final label = labels[ny * width + nx];
+            if (label != 0) seedLabel = label;
+          }
+        }
+      }
+    }
+
     final minArea = (regionPixels * minComponentAreaFraction).round().clamp(
       60,
       regionPixels,
@@ -309,22 +359,36 @@ class KeySegmenter {
     }
 
     candidates.sort((a, b) => selectionScore(b).compareTo(selectionScore(a)));
-    final main = candidates.first;
+    _ComponentGroup? seededGroup;
+    if (seedLabel != 0) {
+      for (final group in candidates) {
+        if (group.labels.contains(seedLabel)) {
+          seededGroup = group;
+          break;
+        }
+      }
+    }
+    final main = seededGroup ?? candidates.first;
     final mainLabels = main.labels;
+    final centreSeedUsed = seededGroup != null;
 
     if (rejectBoundaryContact && main.touchesBoundary) {
       return const SegmentationFailure(CaptureIssue.keyClipped);
     }
 
     // Only another key-shaped, fully visible group counts as multiple keys.
-    // Fragments of busy background texture are ignored.
-    for (final group in groups) {
-      if (identical(group, main)) continue;
-      if (group.area < main.area * multipleComponentRatio) continue;
-      if (group.area > maxArea) continue;
-      if (group.touchesBoundary) continue;
-      if (group.elongation < 1.8) continue;
-      return const SegmentationFailure(CaptureIssue.multipleKeys);
+    // Fragments of busy background texture are ignored. When the user placed
+    // the crosshair on a specific object, that object is the target and other
+    // objects in the guide are ignored.
+    if (!centreSeedUsed) {
+      for (final group in groups) {
+        if (identical(group, main)) continue;
+        if (group.area < main.area * multipleComponentRatio) continue;
+        if (group.area > maxArea) continue;
+        if (group.touchesBoundary) continue;
+        if (group.elongation < 1.8) continue;
+        return const SegmentationFailure(CaptureIssue.multipleKeys);
+      }
     }
 
     final selectedLabels = Uint8List(nextLabel + 1);
@@ -370,9 +434,10 @@ class KeySegmenter {
       backgroundTexture: separation.textureEnergy,
       backgroundCoverage: separation.ringCoverage,
       backgroundInliers: separation.ringInlierFraction,
-      grownFraction: separation.grownFraction,
       lumaTolerance: background.lumaTolerance,
-      colorTolerance: background.colorTolerance,
+      chromaTolerance: background.chromaTolerance,
+      centreSeedUsed: centreSeedUsed,
+      seedColor: seedUsed ? seed!.toCluster() : null,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)
             .round(),
@@ -381,6 +446,92 @@ class KeySegmenter {
         blue: main.blue.round(),
       ),
     );
+  }
+
+  /// Median colour of a small patch at the centre crosshair of the guide.
+  static _CenterSeed? _sampleCentreSeed(
+    RgbImageData mat,
+    int cx,
+    int cy,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+  ) {
+    const radius = 5;
+    final reds = <int>[];
+    final greens = <int>[];
+    final blues = <int>[];
+    final width = mat.width;
+    for (var dy = -radius; dy <= radius; dy++) {
+      final y = cy + dy;
+      if (y < y0 || y > y1) continue;
+      for (var dx = -radius; dx <= radius; dx++) {
+        final x = cx + dx;
+        if (x < x0 || x > x1) continue;
+        final index = (y * width + x) * 3;
+        reds.add(mat.rgb[index]);
+        greens.add(mat.rgb[index + 1]);
+        blues.add(mat.rgb[index + 2]);
+      }
+    }
+    if (reds.isEmpty) return null;
+    reds.sort();
+    greens.sort();
+    blues.sort();
+    final mid = reds.length ~/ 2;
+    final r = reds[mid];
+    final g = greens[mid];
+    final b = blues[mid];
+    return _CenterSeed(
+      red: r,
+      green: g,
+      blue: b,
+      luma: 0.299 * r + 0.587 * g + 0.114 * b,
+    );
+  }
+
+  /// Recovers foreground pixels whose colour is close to the key sample under
+  /// the centre crosshair, even if the background model classified them as
+  /// background (for example metal whose luminance matches a noisy surface).
+  static void _applySeedOverride(
+    RgbImageData mat,
+    Uint8List foreground,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+    _CenterSeed seed, {
+    required double lumaTolerance,
+    required double chromaTolerance,
+  }) {
+    final rgb = mat.rgb;
+    final width = mat.width;
+    final seedSum = math.max(1.0, seed.red + seed.green + seed.blue + 0.0);
+    final seedRedChroma = seed.red / seedSum;
+    final seedGreenChroma = seed.green / seedSum;
+    final seedBlueChroma = seed.blue / seedSum;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        final idx = row + x;
+        if (foreground[idx] != 0) continue;
+        final i3 = idx * 3;
+        final r = rgb[i3];
+        final g = rgb[i3 + 1];
+        final b = rgb[i3 + 2];
+        var lumaDiff = (0.299 * r + 0.587 * g + 0.114 * b) - seed.luma;
+        if (lumaDiff < 0) lumaDiff = -lumaDiff;
+        if (lumaDiff > lumaTolerance) continue;
+        final sum = math.max(1.0, r + g + b + 0.0);
+        var delta = (r / sum - seedRedChroma).abs();
+        var off = (g / sum - seedGreenChroma).abs();
+        if (off > delta) delta = off;
+        off = (b / sum - seedBlueChroma).abs();
+        if (off > delta) delta = off;
+        if (delta <= chromaTolerance) foreground[idx] = 255;
+      }
+    }
   }
 
   /// Joins nearby, colour-compatible key fragments caused by specular
@@ -586,6 +737,23 @@ class KeySegmenter {
     final ratio = math.sqrt(major / math.max(0.5, minor));
     return ratio.isFinite ? ratio : 1.0;
   }
+}
+
+class _CenterSeed {
+  const _CenterSeed({
+    required this.red,
+    required this.green,
+    required this.blue,
+    required this.luma,
+  });
+
+  final int red;
+  final int green;
+  final int blue;
+  final double luma;
+
+  KeyColorCluster toCluster() =>
+      KeyColorCluster(luma: luma.round(), red: red, green: green, blue: blue);
 }
 
 class _Component {

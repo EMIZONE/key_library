@@ -203,6 +203,13 @@ img.Image _rotateOnBackground(
   return output;
 }
 
+int _fabricGrain(int x, int y) {
+  var h = (x * 73856093) ^ (y * 19349663);
+  h = (h ^ (h >> 13)) * 1274126177;
+  h ^= h >> 16;
+  return (h & 0xFF) % 65 - 32;
+}
+
 Uint8List _jpeg(img.Image image) {
   return Uint8List.fromList(img.encodeJpg(image, quality: 90));
 }
@@ -1187,6 +1194,138 @@ void main() {
       );
       expect(
         cosineFromUnitVectors(plainProfile, deskProfile),
+        greaterThan(0.8),
+      );
+    });
+
+    test(
+      'accepts a brass key whose brightness matches a noisy grey surface',
+      () {
+        List<double> profileFor(img.Image image) {
+          final outcome = _process(image);
+          if (outcome is PreprocessFailure) {
+            fail('rejected: ${outcome.quality.issues}');
+          }
+          return const TeethProfileExtractor().extract(_expectSuccess(outcome));
+        }
+
+        const keyColor = _Rgb(165, 127, 92);
+        final plain = _canvas(background: 40);
+        _drawKey(
+          plain,
+          centerX: 360,
+          centerY: 640,
+          width: 350,
+          color: keyColor,
+        );
+        final fabric = _canvas(background: 125);
+        for (var y = 0; y < fabric.height; y++) {
+          for (var x = 0; x < fabric.width; x++) {
+            final v = (125 + _fabricGrain(x, y)).clamp(0, 255);
+            fabric.setPixelRgb(x, y, v, v, (v + 4).clamp(0, 255));
+          }
+        }
+        _drawKey(
+          fabric,
+          centerX: 360,
+          centerY: 640,
+          width: 350,
+          color: keyColor,
+        );
+        expect(
+          cosineFromUnitVectors(profileFor(plain), profileFor(fabric)),
+          greaterThan(0.8),
+        );
+      },
+    );
+
+    test('keeps a soft-focus brass key on a noisy surface intact', () {
+      const keyColor = _Rgb(165, 127, 92);
+      final hard = _canvas(background: 125);
+      for (var y = 0; y < hard.height; y++) {
+        for (var x = 0; x < hard.width; x++) {
+          final v = (125 + _fabricGrain(x, y)).clamp(0, 255);
+          hard.setPixelRgb(x, y, v, v, (v + 4).clamp(0, 255));
+        }
+      }
+      _drawKey(hard, centerX: 360, centerY: 640, width: 350, color: keyColor);
+      final soft = _canvas(background: 125);
+      for (var y = 0; y < soft.height; y++) {
+        for (var x = 0; x < soft.width; x++) {
+          final v = (125 + _fabricGrain(x, y)).clamp(0, 255);
+          soft.setPixelRgb(x, y, v, v, (v + 4).clamp(0, 255));
+        }
+      }
+      _Rgb mix(_Rgb a, _Rgb b, double t) => _Rgb(
+        (a.r + (b.r - a.r) * t).round(),
+        (a.g + (b.g - a.g) * t).round(),
+        (a.b + (b.b - a.b) * t).round(),
+      );
+      const background = _Rgb(125, 125, 129);
+      _drawKey(
+        soft,
+        centerX: 360,
+        centerY: 640,
+        width: 358,
+        color: mix(background, keyColor, 0.25),
+      );
+      _drawKey(
+        soft,
+        centerX: 360,
+        centerY: 640,
+        width: 354,
+        color: mix(background, keyColor, 0.60),
+      );
+      _drawKey(soft, centerX: 360, centerY: 640, width: 350, color: keyColor);
+      final hardOutcome = _process(hard);
+      final softOutcome = _process(soft);
+      if (hardOutcome is PreprocessFailure) {
+        fail('hard key rejected: ${hardOutcome.quality.issues}');
+      }
+      if (softOutcome is PreprocessFailure) {
+        fail('soft key rejected: ${softOutcome.quality.issues}');
+      }
+      final hardProcessed = _expectSuccess(hardOutcome);
+      final softProcessed = _expectSuccess(softOutcome);
+      expect(hardProcessed.foregroundPixels, greaterThan(3000));
+      expect(softProcessed.foregroundPixels, greaterThan(3000));
+      final hardProfile = const TeethProfileExtractor().extract(hardProcessed);
+      final softProfile = const TeethProfileExtractor().extract(softProcessed);
+      expect(
+        cosineFromUnitVectors(hardProfile, softProfile),
+        greaterThan(0.75),
+      );
+    });
+
+    test('prefers the key under the centre crosshair over a larger object', () {
+      List<double> profileFor(img.Image image) {
+        final outcome = _process(image);
+        if (outcome is PreprocessFailure) {
+          fail('rejected: ${outcome.quality.issues}');
+        }
+        return const TeethProfileExtractor().extract(_expectSuccess(outcome));
+      }
+
+      const keyColor = _Rgb(72, 78, 88);
+      final plain = _canvas(background: 222);
+      _drawKey(plain, centerX: 360, centerY: 640, width: 300, color: keyColor);
+      final cluttered = _canvas(background: 222);
+      // Larger elongated object near the top of the guide, away from the
+      // centre crosshair. Shape scoring alone would pick this object.
+      _fillRect(cluttered, 110, 380, 640, 450, keyColor);
+      _drawKey(
+        cluttered,
+        centerX: 360,
+        centerY: 640,
+        width: 300,
+        color: keyColor,
+      );
+      final clutteredOutcome = _process(cluttered);
+      if (clutteredOutcome is PreprocessFailure) {
+        fail('cluttered key rejected: ${clutteredOutcome.quality.issues}');
+      }
+      expect(
+        cosineFromUnitVectors(profileFor(plain), profileFor(cluttered)),
         greaterThan(0.8),
       );
     });

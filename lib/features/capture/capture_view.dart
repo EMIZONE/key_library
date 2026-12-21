@@ -1036,6 +1036,7 @@ void _showHelp(BuildContext context, CameraFeedback feedback) {
                 s.t(
                   '• Sujeta la llave por la cabeza o el llavero, o colócala sobre una superficie que contraste con ella.\n'
                   '• Pon la pala y los dientes dentro de la guía en cualquier ángulo. No tapes los dientes con los dedos.\n'
+                  '• Coloca la pala de la llave bajo la cruz del centro de la guía: ese punto toma su color para recortar la llave.\n'
                   '• Sujeta el teléfono aproximadamente encima de la pala. No hace falta un tapete impreso.\n'
                   '• Toma dos o tres fotos cambiando el ángulo o girando la llave entre tomas. Las llaves giradas o al revés se reconocen automáticamente.\n'
                   '• Toca la vista previa para enfocar, pellizca para acercar o usa los botones 1× y 2×.',

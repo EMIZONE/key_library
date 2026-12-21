@@ -2,17 +2,17 @@ import '../../domain/models/key_type.dart';
 
 /// Active deterministic pipeline for identifying keys from teeth geometry.
 ///
-/// Version 13 adds adaptive background separation (local colour plane fitted
-/// to the guide border, adaptive noise/texture tolerances and edge-gated
-/// background growth) so captures on non-solid surfaces such as wood, fabrics
-/// or graded lighting segment cleanly. Adaptive sampling still spends fewer
-/// points on flat blade sections and more around tooth transitions, keeping
-/// the rectified blade and descriptor small enough for cooler on-device
-/// scanning.
+/// Version 14 adds adaptive background separation (local colour plane fitted
+/// to the guide border, adaptive luminance and chromaticity tolerances, merged
+/// border colour clusters) so captures on non-solid surfaces such as wood,
+/// fabrics or graded lighting segment cleanly without eating soft-focus key
+/// edges. Adaptive sampling still spends fewer points on flat blade sections
+/// and more around tooth transitions, keeping the rectified blade and
+/// descriptor small enough for cooler on-device scanning.
 class PipelineContract {
-  static const String pipelineId = 'key-blade-geometry-v13.p1';
+  static const String pipelineId = 'key-blade-geometry-v14.p1';
   static const String preprocessingVersion =
-      'quality-gated-contrast-grouped-v13';
+      'quality-gated-contrast-grouped-v14';
 
   /// Size of the rectified blade used by the teeth descriptor.
   static const int bladeInputSize = 384;
