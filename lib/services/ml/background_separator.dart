@@ -249,6 +249,8 @@ class BackgroundSeparation {
     required this.planeRms,
     required this.textureEnergy,
     required this.regionPixels,
+    this.centreSeed,
+    this.centreSeedProtected = false,
   });
 
   /// `255` for candidate foreground pixels, `0` for background.
@@ -271,6 +273,13 @@ class BackgroundSeparation {
   final double textureEnergy;
 
   final int regionPixels;
+
+  /// Median colour sampled under the centre crosshair of the guide.
+  final KeyColorCluster? centreSeed;
+
+  /// True when the centre seed colour is distinct from the background plane
+  /// and was protected from the background colour palette.
+  final bool centreSeedProtected;
 }
 
 /// Adaptive background separator for the key guide image.
@@ -291,8 +300,8 @@ class BackgroundSeparator {
   const BackgroundSeparator({
     this.lumaToleranceFloor = 24.0,
     this.maxLumaTolerance = 40.0,
-    this.chromaToleranceFloor = 0.05,
-    this.maxChromaTolerance = 0.085,
+    this.chromaToleranceFloor = 0.03,
+    this.maxChromaTolerance = 0.04,
     this.ringFraction = 0.06,
   });
 
@@ -599,12 +608,73 @@ class BackgroundSeparator {
         .toDouble();
 
     final ringInlierFraction = ringPixels == 0 ? 0.0 : ringInliers / ringPixels;
+    final centreSeed = _sampleCentreSeed(
+      rgb,
+      width,
+      (x0 + x1) ~/ 2,
+      (y0 + y1) ~/ 2,
+    );
+    var centreSeedProtected = false;
+    if (centreSeed != null) {
+      final cx = ((x0 + x1) ~/ 2).toDouble();
+      final cy = ((y0 + y1) ~/ 2).toDouble();
+      final u = (cx - centerX) / halfW;
+      final v = (cy - centerY) / halfH;
+      final pr = (rO + rX * u + rY * v).clamp(0.0, 255.0);
+      final pg = (gO + gX * u + gY * v).clamp(0.0, 255.0);
+      final pb = (bO + bX * u + bY * v).clamp(0.0, 255.0);
+      final seedLuma = centreSeed.luma.toDouble();
+      final planeLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+      final lumaDiff = (seedLuma - planeLuma).abs();
+      final chromaDelta = _chromaDeltaRgb(
+        centreSeed.red.toDouble(),
+        centreSeed.green.toDouble(),
+        centreSeed.blue.toDouble(),
+        pr,
+        pg,
+        pb,
+      );
+      final planeMatchesSeed =
+          (lumaDiff <= lumaTolerance && chromaDelta <= chromaTolerance) ||
+          (planeLuma - seedLuma > lumaTolerance &&
+              planeLuma - seedLuma <=
+                  KeyBackground.defaultShadowMaxLumaDrop * shadowDropScale &&
+              chromaDelta <= chromaTolerance);
+      var seedRingMatches = 0;
+      for (var i = 0; i < sampleCount; i++) {
+        final r = sampleR[i];
+        final g = sampleG[i];
+        final b = sampleB[i];
+        final luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if ((luma - seedLuma).abs() > lumaTolerance * 0.85) continue;
+        if (_chromaDeltaRgb(
+              r.toDouble(),
+              g.toDouble(),
+              b.toDouble(),
+              centreSeed.red.toDouble(),
+              centreSeed.green.toDouble(),
+              centreSeed.blue.toDouble(),
+            ) >
+            chromaTolerance * 0.85) {
+          continue;
+        }
+        seedRingMatches++;
+      }
+      final seedRingShare = sampleCount == 0
+          ? 0.0
+          : seedRingMatches / sampleCount;
+      // A seed colour that is common around the border belongs to the
+      // background (or to a hand holding the key) and must not be protected.
+      centreSeedProtected = !planeMatchesSeed && seedRingShare < 0.18;
+    }
     final clusters = _buildClusters(
       sampleR,
       sampleG,
       sampleB,
       plane: plane,
-      anchorCount: (sampleCount * ringInlierFraction).round(),
+      lumaTolerance: lumaTolerance,
+      chromaTolerance: chromaTolerance,
+      protectedSeed: centreSeedProtected ? centreSeed : null,
     );
     final background = KeyBackground(
       clusters: clusters,
@@ -730,6 +800,47 @@ class BackgroundSeparator {
       planeRms: planeRms,
       textureEnergy: texture,
       regionPixels: regionPixels,
+      centreSeed: centreSeed,
+      centreSeedProtected: centreSeedProtected,
+    );
+  }
+
+  static KeyColorCluster? _sampleCentreSeed(
+    Uint8List rgb,
+    int width,
+    int cx,
+    int cy,
+  ) {
+    const radius = 5;
+    final reds = <int>[];
+    final greens = <int>[];
+    final blues = <int>[];
+    final height = rgb.length ~/ (width * 3);
+    for (var dy = -radius; dy <= radius; dy++) {
+      final y = cy + dy;
+      if (y < 0 || y >= height) continue;
+      for (var dx = -radius; dx <= radius; dx++) {
+        final x = cx + dx;
+        if (x < 0 || x >= width) continue;
+        final i3 = (y * width + x) * 3;
+        reds.add(rgb[i3]);
+        greens.add(rgb[i3 + 1]);
+        blues.add(rgb[i3 + 2]);
+      }
+    }
+    if (reds.isEmpty) return null;
+    reds.sort();
+    greens.sort();
+    blues.sort();
+    final mid = reds.length ~/ 2;
+    final r = reds[mid];
+    final g = greens[mid];
+    final b = blues[mid];
+    return KeyColorCluster(
+      luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),
+      red: r,
+      green: g,
+      blue: b,
     );
   }
 
@@ -824,97 +935,205 @@ class BackgroundSeparator {
     return <double>[a, b, c];
   }
 
+  /// Builds a palette of up to eight background colour families from the
+  /// border ring with deterministic k-means in (luma, chromaticity) space.
+  ///
+  /// Complex or defocused backgrounds usually show several colour families
+  /// around the guide (dark areas, warm objects, a hand holding the key...).
+  /// Modelling them explicitly keeps those regions as background instead of
+  /// fragmenting them into false foreground components. When the centre
+  /// crosshair points at a key colour that is distinct from the background
+  /// plane, samples close to that colour are excluded so the key cannot turn
+  /// into a background cluster just because it touches the guide border.
   static List<KeyColorCluster> _buildClusters(
     Uint8List sampleR,
     Uint8List sampleG,
     Uint8List sampleB, {
     required BackgroundPlane plane,
-    required int anchorCount,
+    required double lumaTolerance,
+    required double chromaTolerance,
+    KeyColorCluster? protectedSeed,
   }) {
     final total = sampleR.length;
-    final counts = Int32List(512);
-    final sums = Float64List(512 * 3);
+    final lumaScale = math.max(1.0, lumaTolerance);
+    final chromaScale = math.max(0.01, chromaTolerance);
+    final indices = <int>[];
     for (var i = 0; i < total; i++) {
-      final r = sampleR[i];
-      final g = sampleG[i];
-      final b = sampleB[i];
-      final key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
-      counts[key]++;
-      sums[key * 3] += r;
-      sums[key * 3 + 1] += g;
-      sums[key * 3 + 2] += b;
-    }
-    final usedBins = <int>[];
-    for (var i = 0; i < counts.length; i++) {
-      if (counts[i] > 0) usedBins.add(i);
-    }
-    usedBins.sort((a, b) => counts[b].compareTo(counts[a]));
-
-    // Greedy merge of nearby colour bins so shading or grain that crosses a
-    // quantisation boundary stays in the same background colour family.
-    final mergedCounts = <int>[];
-    final mergedR = <double>[];
-    final mergedG = <double>[];
-    final mergedB = <double>[];
-    final mergedLuma = <double>[];
-    for (final bin in usedBins) {
-      final count = counts[bin];
-      final sr = sums[bin * 3];
-      final sg = sums[bin * 3 + 1];
-      final sb = sums[bin * 3 + 2];
-      final mr = sr / count;
-      final mg = sg / count;
-      final mb = sb / count;
-      final luma = 0.299 * mr + 0.587 * mg + 0.114 * mb;
-      var mergedIndex = -1;
-      for (var i = 0; i < mergedCounts.length; i++) {
-        if ((luma - mergedLuma[i]).abs() > 18.0) continue;
-        if (_chromaDeltaRgb(mr, mg, mb, mergedR[i], mergedG[i], mergedB[i]) >
-            0.035) {
+      if (protectedSeed != null) {
+        final r = sampleR[i];
+        final g = sampleG[i];
+        final b = sampleB[i];
+        final luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if ((luma - protectedSeed.luma).abs() <= lumaScale * 0.85 &&
+            _chromaDeltaRgb(
+                  r.toDouble(),
+                  g.toDouble(),
+                  b.toDouble(),
+                  protectedSeed.red.toDouble(),
+                  protectedSeed.green.toDouble(),
+                  protectedSeed.blue.toDouble(),
+                ) <=
+                chromaScale * 0.85) {
           continue;
         }
-        mergedIndex = i;
-        break;
       }
-      if (mergedIndex < 0) {
-        mergedCounts.add(count);
-        mergedR.add(sr);
-        mergedG.add(sg);
-        mergedB.add(sb);
-        mergedLuma.add(luma);
-      } else {
-        final previous = mergedCounts[mergedIndex];
-        final next = previous + count;
-        mergedCounts[mergedIndex] = next;
-        mergedR[mergedIndex] += sr;
-        mergedG[mergedIndex] += sg;
-        mergedB[mergedIndex] += sb;
-        mergedLuma[mergedIndex] =
-            (0.299 * mergedR[mergedIndex] +
-                0.587 * mergedG[mergedIndex] +
-                0.114 * mergedB[mergedIndex]) /
-            next;
+      indices.add(i);
+    }
+    if (indices.isEmpty) {
+      for (var i = 0; i < total; i++) {
+        indices.add(i);
       }
     }
-    final order = List<int>.generate(mergedCounts.length, (i) => i)
-      ..sort((a, b) => mergedCounts[b].compareTo(mergedCounts[a]));
-    final clusters = <KeyColorCluster>[];
-    if (order.isNotEmpty) {
-      // Compare against the dominant background population (the largest
-      // colour family or the border pixels that fit the local plane, whichever
-      // is larger) so a key or object touching the border is not mistaken
-      // for a background colour when the background itself spans a gradient.
-      final dominant = math.max(mergedCounts[order.first], anchorCount);
-      for (final index in order) {
-        if (clusters.length >= 6) break;
-        if (clusters.isNotEmpty && mergedCounts[index] < dominant * 0.22) {
-          break;
+    if (indices.isEmpty) return <KeyColorCluster>[];
+
+    double scaledDistance(int i, double cr, double cg, double cb) {
+      final r = sampleR[i].toDouble();
+      final g = sampleG[i].toDouble();
+      final b = sampleB[i].toDouble();
+      final luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      final refLuma = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+      final sum = math.max(1.0, r + g + b);
+      final refSum = math.max(1.0, cr + cg + cb);
+      final dl = (luma - refLuma) / lumaScale;
+      final dr = (r / sum - cr / refSum) / chromaScale;
+      final db = (b / sum - cb / refSum) / chromaScale;
+      return dl * dl + dr * dr + db * db;
+    }
+
+    // Deterministic farthest-first initialisation over a subsample: start at
+    // the medoid (densest region) and repeatedly add the colour farthest from
+    // the chosen centroids.
+    final stride = math.max(1, indices.length ~/ 3000);
+    final samplePoints = <int>[];
+    for (var i = 0; i < indices.length; i += stride) {
+      samplePoints.add(indices[i]);
+    }
+    var centroidR = <double>[];
+    var centroidG = <double>[];
+    var centroidB = <double>[];
+    final pointCount = samplePoints.length;
+    if (pointCount > 0) {
+      var medoidIndex = samplePoints.first;
+      var bestTotal = double.infinity;
+      final medoidStep = math.max(1, pointCount ~/ 120);
+      for (var a = 0; a < pointCount; a += medoidStep) {
+        final ia = samplePoints[a];
+        var totalDist = 0.0;
+        final probeStep = math.max(1, pointCount ~/ 80);
+        for (var b = 0; b < pointCount; b += probeStep) {
+          totalDist += scaledDistance(
+            ia,
+            sampleR[samplePoints[b]].toDouble(),
+            sampleG[samplePoints[b]].toDouble(),
+            sampleB[samplePoints[b]].toDouble(),
+          );
         }
-        if (mergedCounts[index] < math.max(4, total * 0.015)) continue;
-        final count = mergedCounts[index];
-        final r = (mergedR[index] / count).round();
-        final g = (mergedG[index] / count).round();
-        final b = (mergedB[index] / count).round();
+        if (totalDist < bestTotal) {
+          bestTotal = totalDist;
+          medoidIndex = ia;
+        }
+      }
+      const maxClusters = 8;
+      centroidR.add(sampleR[medoidIndex].toDouble());
+      centroidG.add(sampleG[medoidIndex].toDouble());
+      centroidB.add(sampleB[medoidIndex].toDouble());
+      while (centroidR.length < maxClusters) {
+        var farthestPoint = -1;
+        var farthestDist = 0.0;
+        for (var p = 0; p < pointCount; p++) {
+          final idx = samplePoints[p];
+          var nearest = double.infinity;
+          for (var k = 0; k < centroidR.length; k++) {
+            final d = scaledDistance(
+              idx,
+              centroidR[k],
+              centroidG[k],
+              centroidB[k],
+            );
+            if (d < nearest) nearest = d;
+          }
+          if (nearest > farthestDist) {
+            farthestDist = nearest;
+            farthestPoint = idx;
+          }
+        }
+        // Stop when the next family is essentially a duplicate colour.
+        if (farthestPoint < 0 || farthestDist < 0.09) break;
+        centroidR.add(sampleR[farthestPoint].toDouble());
+        centroidG.add(sampleG[farthestPoint].toDouble());
+        centroidB.add(sampleB[farthestPoint].toDouble());
+      }
+
+      // Lloyd iterations on the subsample.
+      final k = centroidR.length;
+      for (var iteration = 0; iteration < 4; iteration++) {
+        final sumR = Float64List(k);
+        final sumG = Float64List(k);
+        final sumB = Float64List(k);
+        final count = Int32List(k);
+        for (var p = 0; p < pointCount; p++) {
+          final idx = samplePoints[p];
+          var nearest = double.infinity;
+          var nearestK = 0;
+          for (var c = 0; c < k; c++) {
+            final d = scaledDistance(
+              idx,
+              centroidR[c],
+              centroidG[c],
+              centroidB[c],
+            );
+            if (d < nearest) {
+              nearest = d;
+              nearestK = c;
+            }
+          }
+          count[nearestK]++;
+          sumR[nearestK] += sampleR[idx];
+          sumG[nearestK] += sampleG[idx];
+          sumB[nearestK] += sampleB[idx];
+        }
+        for (var c = 0; c < k; c++) {
+          if (count[c] == 0) continue;
+          centroidR[c] = sumR[c] / count[c];
+          centroidG[c] = sumG[c] / count[c];
+          centroidB[c] = sumB[c] / count[c];
+        }
+      }
+
+      // Final assignment over all ring samples for stable colour means/counts.
+      final sumR = Float64List(k);
+      final sumG = Float64List(k);
+      final sumB = Float64List(k);
+      final count = Int32List(k);
+      for (final idx in indices) {
+        var nearest = double.infinity;
+        var nearestK = 0;
+        for (var c = 0; c < k; c++) {
+          final d = scaledDistance(
+            idx,
+            centroidR[c],
+            centroidG[c],
+            centroidB[c],
+          );
+          if (d < nearest) {
+            nearest = d;
+            nearestK = c;
+          }
+        }
+        count[nearestK]++;
+        sumR[nearestK] += sampleR[idx];
+        sumG[nearestK] += sampleG[idx];
+        sumB[nearestK] += sampleB[idx];
+      }
+      final minCount = math.max(8, (total * 0.025).round());
+      final order = List<int>.generate(k, (c) => c)
+        ..sort((a, b) => count[b].compareTo(count[a]));
+      final clusters = <KeyColorCluster>[];
+      for (final c in order) {
+        if (count[c] < minCount) continue;
+        final r = (sumR[c] / count[c]).round();
+        final g = (sumG[c] / count[c]).round();
+        final b = (sumB[c] / count[c]).round();
         clusters.add(
           KeyColorCluster(
             luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),
@@ -924,22 +1143,22 @@ class BackgroundSeparator {
           ),
         );
       }
+      if (clusters.isNotEmpty) {
+        return List<KeyColorCluster>.unmodifiable(clusters);
+      }
     }
-    if (clusters.isEmpty) {
-      final center = plane.colorAt(plane.centerX, plane.centerY);
-      final r = center.r.round();
-      final g = center.g.round();
-      final b = center.b.round();
-      clusters.add(
-        KeyColorCluster(
-          luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),
-          red: r,
-          green: g,
-          blue: b,
-        ),
-      );
-    }
-    return List<KeyColorCluster>.unmodifiable(clusters);
+    final center = plane.colorAt(plane.centerX, plane.centerY);
+    final r = center.r.round();
+    final g = center.g.round();
+    final b = center.b.round();
+    return List<KeyColorCluster>.unmodifiable(<KeyColorCluster>[
+      KeyColorCluster(
+        luma: (0.299 * r + 0.587 * g + 0.114 * b).round(),
+        red: r,
+        green: g,
+        blue: b,
+      ),
+    ]);
   }
 }
 

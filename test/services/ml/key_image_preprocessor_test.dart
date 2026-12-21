@@ -1330,6 +1330,117 @@ void main() {
       );
     });
 
+    test(
+      'accepts a silver key held in a hand over a blurred multicolour background',
+      () {
+        img.Image scene() {
+          final image = _canvas(background: 40);
+          for (var y = 0; y < image.height; y++) {
+            for (var x = 0; x < image.width; x++) {
+              final wave = math.sin(y * 0.006) * 0.22;
+              final t = ((x - 360) / 720 + wave + 0.5).clamp(0.0, 1.0);
+              final smooth = t * t * (3 - 2 * t);
+              var r = 44 + (188 - 44) * smooth;
+              var g = 36 + (160 - 36) * smooth;
+              var b = 30 + (122 - 30) * smooth;
+              final dx = (x - 560) / 150.0;
+              final dy = (y - 860) / 140.0;
+              final blob = math.exp(-(dx * dx + dy * dy) / 2);
+              r += 32 * blob;
+              g += 22 * blob;
+              b -= 8 * blob;
+              image.setPixelRgb(
+                x,
+                y,
+                r.round().clamp(0, 255),
+                g.round().clamp(0, 255),
+                b.round().clamp(0, 255),
+              );
+            }
+          }
+          return image;
+        }
+
+        const keyColour = _Rgb(174, 172, 165);
+        void drawRidgeKey(img.Image image) {
+          _drawKey(
+            image,
+            centerX: 360,
+            centerY: 640,
+            width: 350,
+            color: keyColour,
+          );
+          _fillRect(image, 300, 630, 560, 640, const _Rgb(232, 230, 222));
+        }
+
+        final plain = _canvas(background: 42);
+        drawRidgeKey(plain);
+        final complex = scene();
+        // Hand holding the key by the head at the lower-left.
+        _fillEllipse(complex, 170, 770, 175, 150, const _Rgb(214, 158, 132));
+        _fillEllipse(complex, 300, 720, 65, 95, const _Rgb(228, 176, 150));
+        drawRidgeKey(complex);
+        final plainOutcome = _process(plain);
+        final complexOutcome = _process(complex);
+        if (plainOutcome is PreprocessFailure) {
+          fail('plain rejected: ${plainOutcome.quality.issues}');
+        }
+        if (complexOutcome is PreprocessFailure) {
+          fail('complex rejected: ${complexOutcome.quality.issues}');
+        }
+        final plainProfile = const TeethProfileExtractor().extract(
+          _expectSuccess(plainOutcome),
+        );
+        final complexProfile = const TeethProfileExtractor().extract(
+          _expectSuccess(complexOutcome),
+        );
+        expect(
+          cosineFromUnitVectors(plainProfile, complexProfile),
+          greaterThan(0.75),
+        );
+      },
+    );
+
+    test('separates a neutral silver key from a warm beige background', () {
+      const keyColour = _Rgb(176, 173, 167);
+      final plain = _canvas(background: 40);
+      _drawKey(plain, centerX: 360, centerY: 640, width: 350, color: keyColour);
+      final warm = _canvas(background: 160);
+      for (var y = 0; y < warm.height; y++) {
+        for (var x = 0; x < warm.width; x++) {
+          final shade =
+              1.0 + 0.08 * math.sin(y * 0.008) + 0.05 * math.sin(x * 0.005);
+          final grain = ((x * 73856093 ^ y * 19349663) & 0xFF) % 21 - 10;
+          warm.setPixelRgb(
+            x,
+            y,
+            (190 * shade + grain).round().clamp(0, 255),
+            (163 * shade + grain).round().clamp(0, 255),
+            (123 * shade + grain).round().clamp(0, 255),
+          );
+        }
+      }
+      _drawKey(warm, centerX: 360, centerY: 640, width: 350, color: keyColour);
+      final plainOutcome = _process(plain);
+      final warmOutcome = _process(warm);
+      if (plainOutcome is PreprocessFailure) {
+        fail('plain rejected: ${plainOutcome.quality.issues}');
+      }
+      if (warmOutcome is PreprocessFailure) {
+        fail('warm key rejected: ${warmOutcome.quality.issues}');
+      }
+      final plainProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(plainOutcome),
+      );
+      final warmProfile = const TeethProfileExtractor().extract(
+        _expectSuccess(warmOutcome),
+      );
+      expect(
+        cosineFromUnitVectors(plainProfile, warmProfile),
+        greaterThan(0.8),
+      );
+    });
+
     test('rejects a wood-grain surface with no key', () {
       final wood = _canvas(background: 190);
       for (var y = 0; y < wood.height; y++) {

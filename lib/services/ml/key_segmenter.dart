@@ -180,17 +180,9 @@ class KeySegmenter {
     // that contains the crosshair instead of relying only on shape scoring.
     final centreX = (x0 + x1) ~/ 2;
     final centreY = (y0 + y1) ~/ 2;
-    final seed = _sampleCentreSeed(mat, centreX, centreY, x0, y0, x1, y1);
-    var seedUsed = false;
-    if (seed != null &&
-        background.isForegroundAt(
-          centreX.toDouble(),
-          centreY.toDouble(),
-          seed.red,
-          seed.green,
-          seed.blue,
-        )) {
-      seedUsed = true;
+    final seed = separation.centreSeed;
+    final seedUsed = separation.centreSeedProtected && seed != null;
+    if (seedUsed) {
       _applySeedOverride(
         mat,
         foreground,
@@ -437,7 +429,7 @@ class KeySegmenter {
       lumaTolerance: background.lumaTolerance,
       chromaTolerance: background.chromaTolerance,
       centreSeedUsed: centreSeedUsed,
-      seedColor: seedUsed ? seed!.toCluster() : null,
+      seedColor: seedUsed ? seed : null,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)
             .round(),
@@ -445,49 +437,6 @@ class KeySegmenter {
         green: main.green.round(),
         blue: main.blue.round(),
       ),
-    );
-  }
-
-  /// Median colour of a small patch at the centre crosshair of the guide.
-  static _CenterSeed? _sampleCentreSeed(
-    RgbImageData mat,
-    int cx,
-    int cy,
-    int x0,
-    int y0,
-    int x1,
-    int y1,
-  ) {
-    const radius = 5;
-    final reds = <int>[];
-    final greens = <int>[];
-    final blues = <int>[];
-    final width = mat.width;
-    for (var dy = -radius; dy <= radius; dy++) {
-      final y = cy + dy;
-      if (y < y0 || y > y1) continue;
-      for (var dx = -radius; dx <= radius; dx++) {
-        final x = cx + dx;
-        if (x < x0 || x > x1) continue;
-        final index = (y * width + x) * 3;
-        reds.add(mat.rgb[index]);
-        greens.add(mat.rgb[index + 1]);
-        blues.add(mat.rgb[index + 2]);
-      }
-    }
-    if (reds.isEmpty) return null;
-    reds.sort();
-    greens.sort();
-    blues.sort();
-    final mid = reds.length ~/ 2;
-    final r = reds[mid];
-    final g = greens[mid];
-    final b = blues[mid];
-    return _CenterSeed(
-      red: r,
-      green: g,
-      blue: b,
-      luma: 0.299 * r + 0.587 * g + 0.114 * b,
     );
   }
 
@@ -501,7 +450,7 @@ class KeySegmenter {
     int y0,
     int x1,
     int y1,
-    _CenterSeed seed, {
+    KeyColorCluster seed, {
     required double lumaTolerance,
     required double chromaTolerance,
   }) {
@@ -561,13 +510,21 @@ class KeySegmenter {
     }
 
     bool compatible(_Component a, _Component b) {
-      final maxChannelDelta = math.max(
-        (a.red - b.red).abs(),
-        math.max((a.green - b.green).abs(), (a.blue - b.blue).abs()),
-      );
       final lumaA = 0.299 * a.red + 0.587 * a.green + 0.114 * a.blue;
       final lumaB = 0.299 * b.red + 0.587 * b.green + 0.114 * b.blue;
-      return maxChannelDelta <= 70 && (lumaA - lumaB).abs() <= 50;
+      final sumA = math.max(1.0, a.red + a.green + a.blue);
+      final sumB = math.max(1.0, b.red + b.green + b.blue);
+      final chromaDelta = math.max(
+        (a.red / sumA - b.red / sumB).abs(),
+        math.max(
+          (a.green / sumA - b.green / sumB).abs(),
+          (a.blue / sumA - b.blue / sumB).abs(),
+        ),
+      );
+      // Join bright/dark shading fragments of the same metal hue (chromaticity
+      // stays close even when luminance changes), but never glue a warm
+      // background blob or skin region of a different hue to the blade.
+      return chromaDelta <= 0.045 && (lumaA - lumaB).abs() <= 55;
     }
 
     final gapLimit = math.max(4.0, math.min(regionWidth, regionHeight) * 0.035);
@@ -737,23 +694,6 @@ class KeySegmenter {
     final ratio = math.sqrt(major / math.max(0.5, minor));
     return ratio.isFinite ? ratio : 1.0;
   }
-}
-
-class _CenterSeed {
-  const _CenterSeed({
-    required this.red,
-    required this.green,
-    required this.blue,
-    required this.luma,
-  });
-
-  final int red;
-  final int green;
-  final int blue;
-  final double luma;
-
-  KeyColorCluster toCluster() =>
-      KeyColorCluster(luma: luma.round(), red: red, green: green, blue: blue);
 }
 
 class _Component {
