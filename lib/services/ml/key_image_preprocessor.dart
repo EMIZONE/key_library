@@ -666,24 +666,292 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     final centerV = (minV + maxV) / 2.0;
     final extendedCenterV = (extendedMinV + extendedMaxV) / 2.0;
     final baseWindowSize = math.max(16.0, windowLength / 0.94);
+    var frameTipDirX = tipDirX;
+    var frameTipDirY = tipDirY;
+    var framePhaseX = phaseX;
+    var framePhaseY = phaseY;
+    final pivotX = centerX + centerT * tipDirX + centerV * phaseX;
+    final pivotY = centerY + centerT * tipDirY + centerV * phaseY;
+    var frameCenterX = pivotX;
+    var frameCenterY = pivotY;
+    var extendedFrameCenterX =
+        centerX + extendedCenterT * tipDirX + extendedCenterV * phaseX;
+    var extendedFrameCenterY =
+        centerY + extendedCenterT * tipDirY + extendedCenterV * phaseY;
+    // Follow the central groove/ridge of the blade when it is visible: it is
+    // a more stable axis reference than the silhouette alone (teeth notches
+    // and hand/background residue bias the PCA axis slightly).
+    final midline = _refineBladeMidline(
+      guide,
+      mask,
+      pivotX,
+      pivotY,
+      tipDirX,
+      tipDirY,
+      phaseX,
+      phaseY,
+      shaftExtent,
+      thickness,
+      firstBin,
+      lastBin,
+      minU,
+      spanU,
+      directionSign,
+      centerT,
+    );
+    if (midline != null) {
+      final cosA = math.cos(midline.angleDelta);
+      final sinA = math.sin(midline.angleDelta);
+      final rotatedTipX = tipDirX * cosA - tipDirY * sinA;
+      final rotatedTipY = tipDirX * sinA + tipDirY * cosA;
+      final rotatedPhaseX = phaseX * cosA - phaseY * sinA;
+      final rotatedPhaseY = phaseX * sinA + phaseY * cosA;
+      frameTipDirX = rotatedTipX;
+      frameTipDirY = rotatedTipY;
+      framePhaseX = rotatedPhaseX;
+      framePhaseY = rotatedPhaseY;
+      frameCenterX = pivotX + midline.offset * rotatedPhaseX;
+      frameCenterY = pivotY + midline.offset * rotatedPhaseY;
+      final ex = extendedFrameCenterX - pivotX;
+      final ey = extendedFrameCenterY - pivotY;
+      extendedFrameCenterX = frameCenterX + ex * cosA - ey * sinA;
+      extendedFrameCenterY = frameCenterY + ex * sinA + ey * cosA;
+      if (kKeyDiagnostics) {
+        debugPrint(
+          '[KeyGeometry] midline deltaDeg='
+          '${(midline.angleDelta * 180 / math.pi).toStringAsFixed(1)} '
+          'offset=${midline.offset.toStringAsFixed(1)} '
+          'ridge=${midline.ridge.toStringAsFixed(1)}',
+        );
+      }
+    }
     return _BladeFrame(
-      centerX: centerX + centerT * tipDirX + centerV * phaseX,
-      centerY: centerY + centerT * tipDirY + centerV * phaseY,
-      tipDirX: tipDirX,
-      tipDirY: tipDirY,
-      phaseX: phaseX,
-      phaseY: phaseY,
+      centerX: frameCenterX,
+      centerY: frameCenterY,
+      tipDirX: frameTipDirX,
+      tipDirY: frameTipDirY,
+      phaseX: framePhaseX,
+      phaseY: framePhaseY,
       windowSize: baseWindowSize,
       clipped: tipNearBoundary || windowClipped,
       shearSlope: 0,
       shearIntercept: _geometryGridSize / 2.0,
       spineSide: KeySpineSide.none,
-      extendedCenterX:
-          centerX + extendedCenterT * tipDirX + extendedCenterV * phaseX,
-      extendedCenterY:
-          centerY + extendedCenterT * tipDirY + extendedCenterV * phaseY,
+      extendedCenterX: extendedFrameCenterX,
+      extendedCenterY: extendedFrameCenterY,
       extendedWindowSize: math.max(16.0, extendedLength / 0.94),
     );
+  }
+
+  /// Searches for the blade's longitudinal centre groove/ridge and returns a
+  /// small rotation and perpendicular offset for the blade frame.
+  ///
+  /// The ridge is scored by contrast against two parallel flanks; a weak
+  /// regularisation towards the current axis avoids latching onto bevels or
+  /// random texture when no clear midline exists (flat synthetic keys return
+  /// null and keep the silhouette-derived frame).
+  static ({double angleDelta, double offset, double ridge})?
+  _refineBladeMidline(
+    RgbImageData guide,
+    Uint8List mask,
+    double pivotX,
+    double pivotY,
+    double tipDirX,
+    double tipDirY,
+    double phaseX,
+    double phaseY,
+    double shaftExtent,
+    List<double> thickness,
+    int firstBin,
+    int lastBin,
+    double minU,
+    double spanU,
+    double directionSign,
+    double centerT,
+  ) {
+    const bins = 128;
+    if (lastBin <= firstBin || spanU <= 0 || shaftExtent <= 0) return null;
+    final tipBin = directionSign >= 0 ? lastBin : firstBin;
+    final step = directionSign >= 0 ? -1 : 1;
+    final binCount = lastBin - firstBin + 1;
+    final skipTip = math.max(2, (binCount * 0.06).round());
+    final rawTs = <double>[];
+    var thickRun = 0;
+    for (
+      var i = tipBin + step * skipTip;
+      i >= firstBin && i <= lastBin;
+      i += step
+    ) {
+      final value = thickness[i];
+      if (value <= 0) continue;
+      if (value > shaftExtent * 1.5) {
+        thickRun++;
+        if (thickRun >= 2) break;
+        continue;
+      }
+      thickRun = 0;
+      final u = minU + i / (bins - 1) * spanU;
+      rawTs.add(u * directionSign - centerT);
+    }
+    if (rawTs.length < 8) {
+      // Fallback for silhouettes whose thickness profile is noisy (for
+      // example extra fragments near the blade): sample the first 55 % of
+      // the key length from the tip, which covers the blade body.
+      rawTs.clear();
+      final maxSteps = math.max(12, (binCount * 0.55).round());
+      var steps = 0;
+      for (
+        var i = tipBin + step * skipTip;
+        i >= firstBin && i <= lastBin && steps < maxSteps;
+        i += step
+      ) {
+        steps++;
+        if (thickness[i] <= 0) continue;
+        final u = minU + i / (bins - 1) * spanU;
+        rawTs.add(u * directionSign - centerT);
+      }
+    }
+    if (rawTs.length < 8) {
+      if (kKeyDiagnostics) {
+        debugPrint('[KeyGeometry] midlineSkip sparse=${rawTs.length}');
+      }
+      return null;
+    }
+    rawTs.sort();
+    final stride = math.max(1, rawTs.length ~/ 36);
+    final sampleTs = <double>[];
+    for (var i = 0; i < rawTs.length; i += stride) {
+      sampleTs.add(rawTs[i]);
+    }
+    if (sampleTs.length < 8) return null;
+
+    final width = guide.width;
+    final height = guide.height;
+    final rgb = guide.rgb;
+    final luma = Float32List(width * height);
+    for (var i = 0; i < luma.length; i++) {
+      final j = i * 3;
+      luma[i] = 0.299 * rgb[j] + 0.587 * rgb[j + 1] + 0.114 * rgb[j + 2];
+    }
+    double lumaAt(double x, double y) {
+      if (x < 0 || y < 0 || x > width - 1.001 || y > height - 1.001) {
+        return -1;
+      }
+      final x0 = x.floor();
+      final y0 = y.floor();
+      final x1 = math.min(x0 + 1, width - 1);
+      final y1 = math.min(y0 + 1, height - 1);
+      final fx = x - x0;
+      final fy = y - y0;
+      final i00 = y0 * width + x0;
+      final i10 = y0 * width + x1;
+      final i01 = y1 * width + x0;
+      final i11 = y1 * width + x1;
+      final top = luma[i00] + (luma[i10] - luma[i00]) * fx;
+      final bottom = luma[i01] + (luma[i11] - luma[i01]) * fx;
+      return top + (bottom - top) * fy;
+    }
+
+    bool insideMask(double x, double y) {
+      final ix = x.round();
+      final iy = y.round();
+      if (ix < 0 || iy < 0 || ix >= width || iy >= height) return false;
+      return mask[iy * width + ix] != 0;
+    }
+
+    final flank = (shaftExtent * 0.20).clamp(7.0, 18.0).toDouble();
+    final deltaLimit = 10.0 * math.pi / 180.0;
+    final offsetLimit = 0.24 * shaftExtent;
+    ({double score, double ridge}) evaluate(double delta, double offset) {
+      final cosD = math.cos(delta);
+      final sinD = math.sin(delta);
+      final dirX = tipDirX * cosD - tipDirY * sinD;
+      final dirY = tipDirX * sinD + tipDirY * cosD;
+      final phX = phaseX * cosD - phaseY * sinD;
+      final phY = phaseX * sinD + phaseY * cosD;
+      final cx = pivotX + offset * phX;
+      final cy = pivotY + offset * phY;
+      var sum = 0.0;
+      var used = 0;
+      for (final t in sampleTs) {
+        final x = cx + t * dirX;
+        final y = cy + t * dirY;
+        if (!insideMask(x, y)) continue;
+        final center = lumaAt(x, y);
+        final leftX = x - flank * phX;
+        final leftY = y - flank * phY;
+        final rightX = x + flank * phX;
+        final rightY = y + flank * phY;
+        // Both flanks must lie on the key itself; otherwise a candidate line
+        // close to a silhouette edge would score high from the background
+        // contrast even when the key has no central groove (flat synthetic
+        // keys, bevelled sides, etc.).
+        if (!insideMask(leftX, leftY) || !insideMask(rightX, rightY)) {
+          continue;
+        }
+        final left = lumaAt(leftX, leftY);
+        final right = lumaAt(rightX, rightY);
+        if (center < 0 || left < 0 || right < 0) continue;
+        sum += (center - 0.5 * (left + right)).abs();
+        used++;
+      }
+      if (used < (sampleTs.length * 0.5).ceil()) {
+        return (score: -1e9, ridge: 0);
+      }
+      final ridge = sum / used;
+      final normDelta = delta / deltaLimit;
+      final normOffset = offset / offsetLimit;
+      final penalty =
+          6.0 * (0.5 * normDelta * normDelta + 0.5 * normOffset * normOffset);
+      return (score: ridge - penalty, ridge: ridge);
+    }
+
+    var bestDelta = 0.0;
+    var bestOffset = 0.0;
+    var bestScore = -1e9;
+    var bestRidge = 0.0;
+    for (var ai = 0; ai <= 10; ai++) {
+      final delta = (-10.0 + ai * 2.0) * math.pi / 180.0;
+      for (var oi = -4; oi <= 4; oi++) {
+        final offset = oi * 0.06 * shaftExtent;
+        final result = evaluate(delta, offset);
+        if (result.score > bestScore) {
+          bestScore = result.score;
+          bestDelta = delta;
+          bestOffset = offset;
+          bestRidge = result.ridge;
+        }
+      }
+    }
+    final coarseDelta = bestDelta;
+    final coarseOffset = bestOffset;
+    for (var ai = -4; ai <= 4; ai++) {
+      final delta = coarseDelta + ai * 0.5 * math.pi / 180.0;
+      if (delta.abs() > deltaLimit + 0.5 * math.pi / 180.0) continue;
+      for (var oi = -3; oi <= 3; oi++) {
+        final offset = coarseOffset + oi * 0.02 * shaftExtent;
+        if (offset.abs() > offsetLimit + 0.02 * shaftExtent) continue;
+        final result = evaluate(delta, offset);
+        if (result.score > bestScore) {
+          bestScore = result.score;
+          bestDelta = delta;
+          bestOffset = offset;
+          bestRidge = result.ridge;
+        }
+      }
+    }
+    if (bestRidge < 10.0 || bestScore <= 0) {
+      if (kKeyDiagnostics) {
+        debugPrint(
+          '[KeyGeometry] midlineSkip ridge=${bestRidge.toStringAsFixed(1)} '
+          'score=${bestScore.toStringAsFixed(1)} '
+          'deltaDeg=${(bestDelta * 180 / math.pi).toStringAsFixed(1)} '
+          'offset=${bestOffset.toStringAsFixed(1)} samples=${sampleTs.length}',
+        );
+      }
+      return null;
+    }
+    return (angleDelta: bestDelta, offset: bestOffset, ridge: bestRidge);
   }
 
   /// Samples a small rectified mask grid and checks which silhouette side is

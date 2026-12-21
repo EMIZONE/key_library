@@ -2,17 +2,16 @@ import '../../domain/models/key_type.dart';
 
 /// Active deterministic pipeline for identifying keys from teeth geometry.
 ///
-/// Version 16 adds focus/sharpness cues for defocused complex backgrounds
-/// (blurry background patches are dropped while in-focus metal detail is kept
-/// and hollow blade silhouettes are reconstructed span-wise), a robust blade
-/// tip direction based on the thickest silhouette region (occluded head rims
-/// no longer fake a clipped key) and a narrower analysis inset. Adaptive
-/// sampling still keeps the rectified blade and descriptor small enough for
-/// cooler on-device scanning.
+/// Version 17 aligns the blade frame to the longitudinal centre groove/ridge
+/// of the key when it is visible (small rotation and perpendicular offset
+/// search with regularisation), so the rectified blade is centred on the real
+/// midline and the teeth edges on both sides are sampled consistently across
+/// captures. Adaptive sampling still keeps the rectified blade and descriptor
+/// small enough for cooler on-device scanning.
 class PipelineContract {
-  static const String pipelineId = 'key-blade-geometry-v16.p1';
+  static const String pipelineId = 'key-blade-geometry-v17.p1';
   static const String preprocessingVersion =
-      'quality-gated-contrast-grouped-v16';
+      'quality-gated-contrast-grouped-v17';
 
   /// Size of the rectified blade used by the teeth descriptor.
   static const int bladeInputSize = 384;
