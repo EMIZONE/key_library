@@ -30,7 +30,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       minLaplacianVariance: 18.0,
     ),
     this.segmenter = const KeySegmenter(
-      insetFraction: 0.04,
+      insetFraction: 0.015,
       maxKeyAreaFraction: 0.72,
       multipleComponentRatio: 0.65,
       maxFragmentRatio: 1.15,
@@ -54,6 +54,15 @@ class KeyImagePreprocessor implements ImagePreprocessor {
   }
 
   PreprocessOutcome processBytes(Uint8List jpegBytes, {CaptureRegion? region}) {
+    final outcome = _processBytesInternal(jpegBytes, region: region);
+    _dumpDebugOriginal(jpegBytes, region, outcome);
+    return outcome;
+  }
+
+  PreprocessOutcome _processBytesInternal(
+    Uint8List jpegBytes, {
+    CaptureRegion? region,
+  }) {
     final total = Stopwatch()..start();
     var mark = 0;
     final RgbSourceImage? source;
@@ -111,6 +120,8 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         'ringBg=${segmented.backgroundCoverage.toStringAsFixed(2)} '
         'lumaTol=${segmented.lumaTolerance.toStringAsFixed(0)} '
         'chromaTol=${segmented.chromaTolerance.toStringAsFixed(3)} '
+        'focus=${segmented.selectedFocus.toStringAsFixed(1)} '
+        'bgFocus=${segmented.ringSharpness.toStringAsFixed(1)} '
         'seed=${segmented.centreSeedUsed ? 'center' : 'auto'} '
         'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
         'components=${segmented.components.length} '
@@ -123,6 +134,25 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       );
     }
     final guideArea = guide.width * guide.height;
+    final frame = _findBladeFrame(guide, segmented.mask);
+    if (frame == null) {
+      _dumpFailureDebug(guide, 'frame_null', mask: segmented.mask);
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
+      );
+    }
+    if (frame.clipped) {
+      if (kKeyDiagnostics) {
+        debugPrint(
+          '[KeyGeometry] clipped=true tipNearBoundaryOrWindowOutsideGuide '
+          'frameWindow=${frame.windowSize.toStringAsFixed(1)}',
+        );
+      }
+      _dumpFailureDebug(guide, 'frame_clipped', mask: segmented.mask);
+      return const PreprocessFailure(
+        CaptureQuality(<CaptureIssue>[CaptureIssue.keyClipped]),
+      );
+    }
     if (segmented.selectedArea > guideArea * 0.22 ||
         segmented.selectedElongation < 1.75) {
       if (kKeyDiagnostics) {
@@ -148,26 +178,6 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       _dumpFailureDebug(guide, 'quality_blurred', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.blurred]),
-      );
-    }
-
-    final frame = _findBladeFrame(guide, segmented.mask);
-    if (frame == null) {
-      _dumpFailureDebug(guide, 'frame_null', mask: segmented.mask);
-      return const PreprocessFailure(
-        CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
-      );
-    }
-    if (frame.clipped) {
-      if (kKeyDiagnostics) {
-        debugPrint(
-          '[KeyGeometry] clipped=true tipNearBoundaryOrWindowOutsideGuide '
-          'frameWindow=${frame.windowSize.toStringAsFixed(1)}',
-        );
-      }
-      _dumpFailureDebug(guide, 'frame_clipped', mask: segmented.mask);
-      return const PreprocessFailure(
-        CaptureQuality(<CaptureIssue>[CaptureIssue.keyClipped]),
       );
     }
     final geometryMs = total.elapsedMilliseconds - mark;
@@ -534,8 +544,39 @@ class KeyImagePreprocessor implements ImagePreprocessor {
 
     final leftMean = endMean(firstBin, firstBin + endBins - 1);
     final rightMean = endMean(lastBin - endBins + 1, lastBin);
-    // Point from the wider head toward the narrow tip.
-    final directionSign = leftMean >= rightMean ? 1.0 : -1.0;
+    // Point from the wider head toward the narrow tip. A hand or the cut rim
+    // of an occluded head can make the extreme quarter look narrow, so first
+    // locate the thick region (the head) along the axis: the tip is the end
+    // farther from it. Fall back to the end-quarter comparison when the
+    // thickness profile is flat/ambiguous.
+    var maxThickness = 0.0;
+    for (final value in thickness) {
+      if (value > maxThickness) maxThickness = value;
+    }
+    var thickWeight = 0.0;
+    var thickWeightedBin = 0.0;
+    if (maxThickness > 0) {
+      for (var i = firstBin; i <= lastBin; i++) {
+        final value = thickness[i];
+        if (value < maxThickness * 0.94) continue;
+        thickWeight += value;
+        thickWeightedBin += value * i;
+      }
+    }
+    double directionSign;
+    if (thickWeight > 0) {
+      final thickBin = thickWeightedBin / thickWeight;
+      final spanBins = (lastBin - firstBin).toDouble();
+      final fromFirst = thickBin - firstBin;
+      final fromLast = lastBin - thickBin;
+      if (spanBins > 0 && (fromFirst - fromLast).abs() > spanBins * 0.08) {
+        directionSign = fromFirst < fromLast ? 1.0 : -1.0;
+      } else {
+        directionSign = leftMean >= rightMean ? 1.0 : -1.0;
+      }
+    } else {
+      directionSign = leftMean >= rightMean ? 1.0 : -1.0;
+    }
     final tipDirX = dirX * directionSign;
     final tipDirY = dirY * directionSign;
     final phaseX = -tipDirY;
@@ -586,6 +627,21 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         startY <= by0 + boundaryMargin ||
         startX >= bx1 - boundaryMargin ||
         startY >= by1 - boundaryMargin;
+    if (kKeyDiagnostics && (tipNearBoundary || windowClipped)) {
+      debugPrint(
+        '[KeyGeometry] clippedCheck tipNear=$tipNearBoundary '
+        'windowClipped=$windowClipped tip=(${tipX.toStringAsFixed(1)},'
+        '${tipY.toStringAsFixed(1)}) start=(${startX.toStringAsFixed(1)},'
+        '${startY.toStringAsFixed(1)}) bounds=($bx0,$by0)-($bx1,$by1) '
+        'windowLength=${windowLength.toStringAsFixed(1)} '
+        'spanU=${spanU.toStringAsFixed(1)} '
+        'bins=$firstBin..$lastBin thickBin='
+        '${(thickWeightedBin / math.max(1, thickWeight)).toStringAsFixed(1)} '
+        'leftMean=${leftMean.toStringAsFixed(1)} '
+        'rightMean=${rightMean.toStringAsFixed(1)} '
+        'dir=(${tipDirX.toStringAsFixed(2)},${tipDirY.toStringAsFixed(2)})',
+      );
+    }
     var minV = double.infinity;
     var maxV = double.negativeInfinity;
     var extendedMinV = double.infinity;
@@ -956,6 +1012,47 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     );
   }
 
+  /// Saves the full-resolution captured JPEG (and its guide region) for every
+  /// processed shot when diagnostics are enabled, so real captures can be
+  /// re-analysed offline at their original resolution.
+  static void _dumpDebugOriginal(
+    Uint8List jpegBytes,
+    CaptureRegion? region,
+    PreprocessOutcome outcome,
+  ) {
+    if (!kKeyDiagnostics) return;
+    try {
+      final dir = Directory('${Directory.systemTemp.path}/key_library_debug');
+      dir.createSync(recursive: true);
+      final stamp = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final label = outcome is PreprocessSuccess
+          ? 'ok'
+          : 'fail_${(outcome as PreprocessFailure).quality.primaryIssue?.name ?? 'unknown'}';
+      final regionTag = region == null
+          ? 'noregion'
+          : 'r${region.left.toStringAsFixed(4)}_t${region.top.toStringAsFixed(4)}_w${region.width.toStringAsFixed(4)}_h${region.height.toStringAsFixed(4)}';
+      File(
+        '${dir.path}/${stamp}_orig_${label}_${regionTag}.jpg',
+      ).writeAsBytesSync(jpegBytes, flush: false);
+      final originals =
+          dir
+              .listSync()
+              .whereType<File>()
+              .where((file) => file.uri.pathSegments.last.contains('_orig_'))
+              .toList()
+            ..sort((a, b) => a.path.compareTo(b.path));
+      while (originals.length > 20) {
+        try {
+          originals.removeAt(0).deleteSync();
+        } on Object {
+          break;
+        }
+      }
+    } on Object {
+      // Debug dumps must never affect capture.
+    }
+  }
+
   /// Saves the tone-mapped guide (and the separated mask when available) to
   /// the temporary directory when a shot is rejected, so failed real captures
   /// can be inspected later. Only active with diagnostics enabled.
@@ -1010,7 +1107,11 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           dir
               .listSync()
               .whereType<File>()
-              .where((file) => file.path.endsWith('.jpg'))
+              .where(
+                (file) =>
+                    file.path.endsWith('.jpg') &&
+                    !file.uri.pathSegments.last.contains('_orig_'),
+              )
               .toList()
             ..sort((a, b) => a.path.compareTo(b.path));
       while (files.length > 40) {

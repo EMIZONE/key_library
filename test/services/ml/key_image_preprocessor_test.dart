@@ -1441,6 +1441,35 @@ void main() {
       );
     });
 
+    test(
+      'does not mark a key clipped when only an occluded head rim reaches the guide edge',
+      () {
+        final source = _canvas(background: 222);
+        _drawKey(
+          source,
+          centerX: 320,
+          centerY: 640,
+          width: 480,
+          color: const _Rgb(72, 78, 88),
+        );
+        final vertical = _rotateOnBackground(
+          source,
+          90,
+          const _Rgb(222, 222, 222),
+        );
+        // Most of the head is hidden by the thumb (background colour); only a
+        // thin right rim continues past the lower guide edge.
+        _fillEllipse(vertical, 358, 828, 62, 100, const _Rgb(222, 222, 222));
+        _fillRect(vertical, 424, 820, 446, 1020, const _Rgb(72, 78, 88));
+        final outcome = _process(vertical);
+        if (outcome is PreprocessFailure) {
+          fail('occluded-head key rejected: ${outcome.quality.issues}');
+        }
+        final processed = _expectSuccess(outcome);
+        expect(processed.foregroundPixels, greaterThan(3000));
+      },
+    );
+
     test('rejects a wood-grain surface with no key', () {
       final wood = _canvas(background: 190);
       for (var y = 0; y < wood.height; y++) {

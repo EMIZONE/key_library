@@ -34,6 +34,7 @@ class SegmentationComponent {
     required this.elongation,
     required this.touchesBoundary,
     required this.selected,
+    this.focus = 0,
   });
 
   final int label;
@@ -42,6 +43,9 @@ class SegmentationComponent {
   final double elongation;
   final bool touchesBoundary;
   final bool selected;
+
+  /// Mean local sharpness (focus) of the component.
+  final double focus;
 }
 
 sealed class SegmentationOutcome {
@@ -67,6 +71,8 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.chromaTolerance = KeyBackground.defaultChromaTolerance,
     this.centreSeedUsed = false,
     this.seedColor,
+    this.selectedFocus = 0,
+    this.ringSharpness = 0,
   });
 
   final Uint8List mask;
@@ -110,6 +116,12 @@ class SegmentationSuccess extends SegmentationOutcome {
   /// Median colour sampled under the centre crosshair, when it was distinct
   /// from the background and used to guide selection.
   final KeyColorCluster? seedColor;
+
+  /// Mean local sharpness of the selected component group.
+  final double selectedFocus;
+
+  /// Mean sharpness of the border ring background.
+  final double ringSharpness;
 }
 
 class SegmentationFailure extends SegmentationOutcome {
@@ -180,9 +192,17 @@ class KeySegmenter {
     // that contains the crosshair instead of relying only on shape scoring.
     final centreX = (x0 + x1) ~/ 2;
     final centreY = (y0 + y1) ~/ 2;
+    final sharpness = separation.sharpness;
+    final ringSharpness = separation.ringSharpness;
     final seed = separation.centreSeed;
     final seedUsed = separation.centreSeedProtected && seed != null;
     if (seedUsed) {
+      // The protected seed represents the key material. Near the normal
+      // background tolerance every seed-coloured pixel is recovered; a wider
+      // tolerance is only allowed for sharply focused pixels when the
+      // background is defocused, so brushed metal bands that resemble a
+      // neutral background cluster return to the key without dragging the
+      // blurry background along.
       _applySeedOverride(
         mat,
         foreground,
@@ -193,7 +213,72 @@ class KeySegmenter {
         seed,
         lumaTolerance: math.min(background.lumaTolerance, 30.0),
         chromaTolerance: math.min(background.chromaTolerance, 0.055),
+        wideLumaTolerance: math.min(
+          46.0,
+          math.max(background.lumaTolerance, 40.0),
+        ),
+        wideChromaTolerance: math.min(
+          0.065,
+          math.max(background.chromaTolerance, 0.055),
+        ),
+        sharpness: sharpness,
+        ringSharpness: ringSharpness,
       );
+    }
+
+    // Defocused backgrounds: keep only foreground pixels that are in focus or
+    // touch an in-focus foreground pixel. Blurry background patches lose
+    // their body while the crisp key contour and machined metal detail stay;
+    // enclosed areas are restored later by _fillEnclosedHoles.
+    var focusThinned = false;
+    if (sharpness != null && ringSharpness > 0.25 && ringSharpness < 4.5) {
+      focusThinned = true;
+      final focusGate = math.max(3.2, ringSharpness * 3.0);
+      final sharpForeground = Uint8List(total);
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        for (var x = x0; x <= x1; x++) {
+          final idx = row + x;
+          if (foreground[idx] != 0 && sharpness[idx] >= focusGate) {
+            sharpForeground[idx] = 1;
+          }
+        }
+      }
+      final keep = Uint8List(total);
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        for (var x = x0; x <= x1; x++) {
+          final idx = row + x;
+          if (foreground[idx] == 0) continue;
+          if (sharpForeground[idx] != 0) {
+            keep[idx] = 1;
+            continue;
+          }
+          var nearSharp = false;
+          for (var dy = -1; dy <= 1 && !nearSharp; dy++) {
+            final ny = y + dy;
+            if (ny < y0 || ny > y1) continue;
+            for (var dx = -1; dx <= 1; dx++) {
+              final nx = x + dx;
+              if (nx < x0 || nx > x1) continue;
+              if (sharpForeground[ny * width + nx] != 0) {
+                nearSharp = true;
+                break;
+              }
+            }
+          }
+          if (nearSharp) keep[idx] = 1;
+        }
+      }
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        for (var x = x0; x <= x1; x++) {
+          final idx = row + x;
+          if (foreground[idx] != 0 && keep[idx] == 0) {
+            foreground[idx] = 0;
+          }
+        }
+      }
     }
 
     for (var y = y0; y <= y1; y++) {
@@ -221,6 +306,7 @@ class KeySegmenter {
         var sumRed = 0.0;
         var sumGreen = 0.0;
         var sumBlue = 0.0;
+        var sumSharpness = 0.0;
 
         while (head < tail) {
           final current = queue[head++];
@@ -234,6 +320,7 @@ class KeySegmenter {
           sumRed += currentRed;
           sumGreen += currentGreen;
           sumBlue += currentBlue;
+          if (sharpness != null) sumSharpness += sharpness[current];
           sumX += cx;
           sumY += cy;
           sumXX += cx * cx;
@@ -285,6 +372,7 @@ class KeySegmenter {
             red: sumRed / area,
             green: sumGreen / area,
             blue: sumBlue / area,
+            focus: sumSharpness / area,
             sumX: sumX,
             sumY: sumY,
             sumXX: sumXX,
@@ -330,6 +418,7 @@ class KeySegmenter {
       x1 - x0 + 1,
       y1 - y0 + 1,
       maxMergeArea,
+      ringSharpness,
     );
     final candidates = groups.where((g) => g.area <= maxArea).toList();
     if (candidates.isEmpty) {
@@ -347,7 +436,13 @@ class KeySegmenter {
       final centerWeight = 1.0 - 0.35 * distance;
       final shapeWeight = c.elongation >= 1.8 ? 1.25 : 0.70;
       final boundaryWeight = c.touchesBoundary ? 0.60 : 1.0;
-      return c.area * centerWeight * shapeWeight * boundaryWeight;
+      var score = c.area * centerWeight * shapeWeight * boundaryWeight;
+      if (ringSharpness > 0 && ringSharpness < 5.0) {
+        // Defocused background: favour the crisp in-focus object.
+        final focusGate = math.max(2.2, ringSharpness * 2.0);
+        score *= (c.focus / focusGate).clamp(0.35, 1.35);
+      }
+      return score;
     }
 
     candidates.sort((a, b) => selectionScore(b).compareTo(selectionScore(a)));
@@ -361,8 +456,19 @@ class KeySegmenter {
       }
     }
     final main = seededGroup ?? candidates.first;
-    final mainLabels = main.labels;
+    final mainLabels = <int>{...main.labels};
     final centreSeedUsed = seededGroup != null;
+    if (mainLabels.length > 1) {
+      // Drop tiny stray fragments that touch the guide border and were only
+      // glued to the key group by bounding-box proximity; a stray corner blob
+      // must not hijack the blade tip or fake a clipped key.
+      for (final component in significant) {
+        if (!mainLabels.contains(component.label)) continue;
+        if (component.area >= main.area * 0.04) continue;
+        if (!component.touchesBoundary) continue;
+        mainLabels.remove(component.label);
+      }
+    }
 
     if (rejectBoundaryContact && main.touchesBoundary) {
       return const SegmentationFailure(CaptureIssue.keyClipped);
@@ -391,6 +497,13 @@ class KeySegmenter {
     for (var i = 0; i < total; i++) {
       if (selectedLabels[labels[i]] != 0) mask[i] = 255;
     }
+    // On defocused backgrounds the focus filter can leave a hollow but
+    // correctly outlined blade (smooth metal bands removed, sharp edges and
+    // machining ridges kept). Fill each cross-section between the extreme
+    // silhouette pixels along the blade's minor axis.
+    if (focusThinned) {
+      _fillSpanwise(mask, width, x0, y0, x1, y1);
+    }
     _fillEnclosedHoles(mask, width, x0, y0, x1, y1);
     final diagnostics = <SegmentationComponent>[
       for (final component in significant.take(24))
@@ -406,6 +519,7 @@ class KeySegmenter {
           elongation: component.elongation,
           touchesBoundary: component.touchesBoundary,
           selected: mainLabels.contains(component.label),
+          focus: component.focus,
         ),
     ];
     return SegmentationSuccess(
@@ -430,6 +544,8 @@ class KeySegmenter {
       chromaTolerance: background.chromaTolerance,
       centreSeedUsed: centreSeedUsed,
       seedColor: seedUsed ? seed : null,
+      selectedFocus: main.focus,
+      ringSharpness: ringSharpness,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)
             .round(),
@@ -453,6 +569,10 @@ class KeySegmenter {
     KeyColorCluster seed, {
     required double lumaTolerance,
     required double chromaTolerance,
+    required double wideLumaTolerance,
+    required double wideChromaTolerance,
+    required Float32List? sharpness,
+    required double ringSharpness,
   }) {
     final rgb = mat.rgb;
     final width = mat.width;
@@ -460,6 +580,8 @@ class KeySegmenter {
     final seedRedChroma = seed.red / seedSum;
     final seedGreenChroma = seed.green / seedSum;
     final seedBlueChroma = seed.blue / seedSum;
+    final blurryBackground = ringSharpness > 0 && ringSharpness < 5.0;
+    final focusGate = math.max(3.2, ringSharpness * 3.0);
     for (var y = y0; y <= y1; y++) {
       final row = y * width;
       for (var x = x0; x <= x1; x++) {
@@ -471,14 +593,23 @@ class KeySegmenter {
         final b = rgb[i3 + 2];
         var lumaDiff = (0.299 * r + 0.587 * g + 0.114 * b) - seed.luma;
         if (lumaDiff < 0) lumaDiff = -lumaDiff;
-        if (lumaDiff > lumaTolerance) continue;
+        if (lumaDiff > wideLumaTolerance) continue;
         final sum = math.max(1.0, r + g + b + 0.0);
         var delta = (r / sum - seedRedChroma).abs();
         var off = (g / sum - seedGreenChroma).abs();
         if (off > delta) delta = off;
         off = (b / sum - seedBlueChroma).abs();
         if (off > delta) delta = off;
-        if (delta <= chromaTolerance) foreground[idx] = 255;
+        if (delta > wideChromaTolerance) continue;
+        final withinNarrow =
+            lumaDiff <= lumaTolerance && delta <= chromaTolerance;
+        if (withinNarrow) {
+          foreground[idx] = 255;
+          continue;
+        }
+        if (!blurryBackground) continue;
+        if (sharpness == null || sharpness[idx] < focusGate) continue;
+        foreground[idx] = 255;
       }
     }
   }
@@ -491,6 +622,7 @@ class KeySegmenter {
     int regionWidth,
     int regionHeight,
     double maxArea,
+    double ringSharpness,
   ) {
     final count = components.length;
     final parent = List<int>.generate(count, (i) => i);
@@ -524,7 +656,18 @@ class KeySegmenter {
       // Join bright/dark shading fragments of the same metal hue (chromaticity
       // stays close even when luminance changes), but never glue a warm
       // background blob or skin region of a different hue to the blade.
-      return chromaDelta <= 0.045 && (lumaA - lumaB).abs() <= 55;
+      if (chromaDelta > 0.045 || (lumaA - lumaB).abs() > 55) return false;
+      if (ringSharpness > 0 && ringSharpness < 5.0) {
+        // Defocused background: only merge fragments that are both in focus
+        // and have a comparable sharpness, so blurred background patches that
+        // happen to share the key hue are not glued onto the silhouette.
+        final focusGate = math.max(2.2, ringSharpness * 2.0);
+        if (a.focus < focusGate || b.focus < focusGate) return false;
+        final maxFocus = math.max(a.focus, b.focus);
+        final minFocus = math.min(a.focus, b.focus);
+        if (minFocus < maxFocus * 0.40) return false;
+      }
+      return true;
     }
 
     final gapLimit = math.max(4.0, math.min(regionWidth, regionHeight) * 0.035);
@@ -582,11 +725,13 @@ class KeySegmenter {
       var red = 0.0;
       var green = 0.0;
       var blue = 0.0;
+      var focus = 0.0;
       final labels = <int>{};
       for (final index in indices) {
         final c = components[index];
         labels.add(c.label);
         area += c.area;
+        focus += c.focus * c.area;
         minX = math.min(minX, c.minX);
         minY = math.min(minY, c.minY);
         maxX = math.max(maxX, c.maxX);
@@ -614,10 +759,119 @@ class KeySegmenter {
           red: red / area,
           green: green / area,
           blue: blue / area,
+          focus: focus / area,
         ),
       );
     }
     return groups;
+  }
+
+  /// Fills gaps between the extreme silhouette pixels of each slice across
+  /// the key's minor axis (horizontal slices for a vertical blade, vertical
+  /// slices for a horizontal blade). Open tooth notches stay outside because
+  /// they are already outside the slice extremes.
+  static void _fillSpanwise(
+    Uint8List mask,
+    int width,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+  ) {
+    var count = 0;
+    var sumX = 0.0;
+    var sumY = 0.0;
+    var minX = width;
+    var maxX = 0;
+    var minY = y1;
+    var maxY = y0;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        if (mask[row + x] == 0) continue;
+        count++;
+        sumX += x;
+        sumY += y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (count < 2) return;
+    final bboxArea = (maxX - minX + 1) * (maxY - minY + 1);
+    // Only reconstruct hollow silhouettes (outline and metal ridges kept,
+    // smooth interior removed). Solid masks with attached background branches
+    // are left untouched so slice filling cannot bridge across them.
+    if (bboxArea <= 0 || count / bboxArea >= 0.32) return;
+    final meanX = sumX / count;
+    final meanY = sumY / count;
+    var covXX = 0.0;
+    var covYY = 0.0;
+    var covXY = 0.0;
+    for (var y = minY; y <= maxY; y++) {
+      final row = y * width;
+      for (var x = minX; x <= maxX; x++) {
+        if (mask[row + x] == 0) continue;
+        final dx = x - meanX;
+        final dy = y - meanY;
+        covXX += dx * dx;
+        covYY += dy * dy;
+        covXY += dx * dy;
+      }
+    }
+    final angle = 0.5 * math.atan2(2 * covXY, covXX - covYY);
+    final horizontalSpans = math.sin(angle).abs() >= math.cos(angle).abs();
+    final gapLimit = math.max(
+      8,
+      (math.min(x1 - x0 + 1, y1 - y0 + 1) * 0.09).round(),
+    );
+    if (horizontalSpans) {
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        var previousEnd = -1;
+        var inRun = false;
+        for (var x = x0; x <= x1; x++) {
+          final on = mask[row + x] != 0;
+          if (on) {
+            if (!inRun && previousEnd >= 0) {
+              final gap = x - previousEnd - 1;
+              if (gap > 0 && gap <= gapLimit) {
+                for (var gx = previousEnd + 1; gx < x; gx++) {
+                  mask[row + gx] = 255;
+                }
+              }
+            }
+            inRun = true;
+            previousEnd = x;
+          } else {
+            inRun = false;
+          }
+        }
+      }
+    } else {
+      for (var x = x0; x <= x1; x++) {
+        var previousEnd = -1;
+        var inRun = false;
+        for (var y = y0; y <= y1; y++) {
+          final on = mask[y * width + x] != 0;
+          if (on) {
+            if (!inRun && previousEnd >= 0) {
+              final gap = y - previousEnd - 1;
+              if (gap > 0 && gap <= gapLimit) {
+                for (var gy = previousEnd + 1; gy < y; gy++) {
+                  mask[gy * width + x] = 255;
+                }
+              }
+            }
+            inRun = true;
+            previousEnd = y;
+          } else {
+            inRun = false;
+          }
+        }
+      }
+    }
   }
 
   /// Fills holes fully enclosed by the selected key silhouette (for example
@@ -709,6 +963,7 @@ class _Component {
     required this.red,
     required this.green,
     required this.blue,
+    required this.focus,
     required this.sumX,
     required this.sumY,
     required this.sumXX,
@@ -727,6 +982,7 @@ class _Component {
   final double red;
   final double green;
   final double blue;
+  final double focus;
   final double sumX;
   final double sumY;
   final double sumXX;
@@ -747,6 +1003,7 @@ class _ComponentGroup {
     required this.red,
     required this.green,
     required this.blue,
+    required this.focus,
   });
 
   final Set<int> labels;
@@ -760,4 +1017,5 @@ class _ComponentGroup {
   final double red;
   final double green;
   final double blue;
+  final double focus;
 }

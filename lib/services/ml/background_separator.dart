@@ -251,6 +251,8 @@ class BackgroundSeparation {
     required this.regionPixels,
     this.centreSeed,
     this.centreSeedProtected = false,
+    this.sharpness,
+    this.ringSharpness = 0,
   });
 
   /// `255` for candidate foreground pixels, `0` for background.
@@ -280,6 +282,15 @@ class BackgroundSeparation {
   /// True when the centre seed colour is distinct from the background plane
   /// and was protected from the background colour palette.
   final bool centreSeedProtected;
+
+  /// Local luminance sharpness map (central gradient magnitude) per guide
+  /// pixel. Close-up keys are in focus while complex backgrounds are often
+  /// defocused, so this separates crisp key details from blurry background
+  /// patches that share its colour family.
+  final Float32List? sharpness;
+
+  /// Mean sharpness of the border ring background pixels.
+  final double ringSharpness;
 }
 
 /// Adaptive background separator for the key guide image.
@@ -708,6 +719,7 @@ class BackgroundSeparator {
         final pb = bBase + bX * u;
         u += uStep;
         final luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        lumaMap[idx] = luma;
         final planeLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
         final dl = luma - planeLuma;
         final dlAbs = dl < 0 ? -dl : dl;
@@ -771,15 +783,40 @@ class BackgroundSeparator {
       }
     }
 
+    // Local sharpness map: central luminance gradient magnitude. Blurred
+    // backgrounds stay low while in-focus keys keep crisp edges and metal
+    // machining detail.
+    final sharpness = Float32List(total);
+    for (var y = y0; y <= y1; y++) {
+      final yu = y > y0 ? y - 1 : y0;
+      final yd = y < y1 ? y + 1 : y1;
+      final row = y * width;
+      final upRow = yu * width;
+      final downRow = yd * width;
+      for (var x = x0; x <= x1; x++) {
+        final xl = x > x0 ? x - 1 : x0;
+        final xr = x < x1 ? x + 1 : x1;
+        final gx = lumaMap[row + xr] - lumaMap[row + xl];
+        final gy = lumaMap[downRow + x] - lumaMap[upRow + x];
+        sharpness[row + x] = (gx.abs() + gy.abs()) * 0.5;
+      }
+    }
     var ringBackground = 0;
+    var ringSharpnessSum = 0.0;
     for (final group in ringRowGroups) {
       for (var y = group.startY; y <= group.endY; y++) {
         final row = y * width;
         for (var x = group.startX; x <= group.endX; x++) {
-          if (isBg[row + x] != 0) ringBackground++;
+          final idx = row + x;
+          if (isBg[idx] == 0) continue;
+          ringBackground++;
+          if (inlierMask[idx] != 0) ringSharpnessSum += sharpness[idx];
         }
       }
     }
+    final ringSharpness = ringInliers == 0
+        ? 0.0
+        : ringSharpnessSum / ringInliers;
 
     final foreground = Uint8List(total);
     for (var y = y0; y <= y1; y++) {
@@ -802,6 +839,8 @@ class BackgroundSeparator {
       regionPixels: regionPixels,
       centreSeed: centreSeed,
       centreSeedProtected: centreSeedProtected,
+      sharpness: sharpness,
+      ringSharpness: ringSharpness,
     );
   }
 
