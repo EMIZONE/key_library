@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -87,6 +88,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           'failed=${segmentation.issue.name}',
         );
       }
+      _dumpFailureDebug(guide, 'seg_${segmentation.issue.name}');
       return PreprocessFailure(
         CaptureQuality(<CaptureIssue>[segmentation.issue]),
       );
@@ -131,6 +133,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           'touchesBoundary=${segmented.selectedTouchesBoundary}',
         );
       }
+      _dumpFailureDebug(guide, 'quality_ambiguous', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.ambiguousMask]),
       );
@@ -142,6 +145,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           'failed=blurred',
         );
       }
+      _dumpFailureDebug(guide, 'quality_blurred', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.blurred]),
       );
@@ -149,6 +153,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
 
     final frame = _findBladeFrame(guide, segmented.mask);
     if (frame == null) {
+      _dumpFailureDebug(guide, 'frame_null', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
       );
@@ -160,6 +165,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
           'frameWindow=${frame.windowSize.toStringAsFixed(1)}',
         );
       }
+      _dumpFailureDebug(guide, 'frame_clipped', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.keyClipped]),
       );
@@ -205,11 +211,13 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     final rectifyMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
     if (processed == null) {
+      _dumpFailureDebug(guide, 'rectify_null', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.keyNotFound]),
       );
     }
     if (processed.foregroundPixels == 0) {
+      _dumpFailureDebug(guide, 'rectify_empty', mask: segmented.mask);
       return const PreprocessFailure(
         CaptureQuality(<CaptureIssue>[CaptureIssue.ambiguousMask]),
       );
@@ -946,6 +954,75 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       mask: outputMask,
       spineSide: frame.spineSide,
     );
+  }
+
+  /// Saves the tone-mapped guide (and the separated mask when available) to
+  /// the temporary directory when a shot is rejected, so failed real captures
+  /// can be inspected later. Only active with diagnostics enabled.
+  static void _dumpFailureDebug(
+    RgbImageData guide,
+    String label, {
+    Uint8List? mask,
+  }) {
+    if (!kKeyDiagnostics) return;
+    try {
+      final dir = Directory('${Directory.systemTemp.path}/key_library_debug');
+      dir.createSync(recursive: true);
+      final stamp = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final image = img.Image.fromBytes(
+        width: guide.width,
+        height: guide.height,
+        bytes: Uint8List.fromList(guide.rgb).buffer,
+        order: img.ChannelOrder.rgb,
+      );
+      File(
+        '${dir.path}/${stamp}_${label}_guide.jpg',
+      ).writeAsBytesSync(img.encodeJpg(image, quality: 85));
+      if (mask != null) {
+        final overlay = img.Image(width: guide.width, height: guide.height);
+        for (var y = 0; y < guide.height; y++) {
+          for (var x = 0; x < guide.width; x++) {
+            final index = (y * guide.width + x) * 3;
+            if (mask[y * guide.width + x] != 0) {
+              overlay.setPixelRgb(
+                x,
+                y,
+                guide.rgb[index],
+                guide.rgb[index + 1],
+                guide.rgb[index + 2],
+              );
+            } else {
+              overlay.setPixelRgb(
+                x,
+                y,
+                (guide.rgb[index] * 0.45).round(),
+                (guide.rgb[index + 1] * 0.45).round(),
+                (guide.rgb[index + 2] * 0.55).round(),
+              );
+            }
+          }
+        }
+        File(
+          '${dir.path}/${stamp}_${label}_mask.jpg',
+        ).writeAsBytesSync(img.encodeJpg(overlay, quality: 85));
+      }
+      final files =
+          dir
+              .listSync()
+              .whereType<File>()
+              .where((file) => file.path.endsWith('.jpg'))
+              .toList()
+            ..sort((a, b) => a.path.compareTo(b.path));
+      while (files.length > 40) {
+        try {
+          files.removeAt(0).deleteSync();
+        } on Object {
+          break;
+        }
+      }
+    } on Object {
+      // Debug dumps must never affect capture.
+    }
   }
 
   /// Builds a debug-only two-panel image: the selected/rejected components and
