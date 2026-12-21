@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Offline Key Identifier</string>
+	<string>Key Library</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -27,7 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Key Library uses the rear camera to photograph keys on the capture mat and identify them against your local catalog. Photos are processed on this device and are not kept.</string>
+	<string>Key Library uses the rear camera to photograph keys and compare them with your local catalog. Photos are processed on this device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Key Library usa Face ID para desbloquear la app cuando la protección con PIN está activada.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
