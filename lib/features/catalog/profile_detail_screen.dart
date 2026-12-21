@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
 import '../../app/app_page_route.dart';
+import '../../app/keyboard_dismiss.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
@@ -669,6 +670,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
           children: <Widget>[
             TextField(
               controller: _keyway,
+              onTapOutside: dismissKeyboardOnTapOutside,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: s.t('Código de la llave (obligatorio)'),
@@ -678,6 +680,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _manufacturer,
+              onTapOutside: dismissKeyboardOnTapOutside,
               decoration: InputDecoration(
                 labelText: s.t('Fabricante (opcional)'),
                 border: const OutlineInputBorder(),
@@ -686,6 +689,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _notes,
+              onTapOutside: dismissKeyboardOnTapOutside,
               maxLines: 3,
               decoration: InputDecoration(
                 labelText: s.t('Notas (opcional)'),

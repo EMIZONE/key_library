@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/keyboard_dismiss.dart';
 import '../../domain/models/keyring.dart';
 import '../../l10n/app_strings.dart';
 
@@ -223,6 +224,7 @@ Future<KeyringDraft?> showKeyringEditDialog(
                   TextField(
                     key: const ValueKey<String>('keyring-name-field'),
                     controller: controller,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     autofocus: true,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => submit(),

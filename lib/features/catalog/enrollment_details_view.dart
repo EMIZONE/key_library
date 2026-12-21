@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/keyboard_dismiss.dart';
 import '../../domain/models/keyring.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/matching/enrollment_policy.dart';
@@ -151,6 +152,7 @@ class EnrollmentDetailsView extends StatelessWidget {
                   const SizedBox(height: 18),
                   TextField(
                     controller: keyway,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     enabled: !saving,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -161,6 +163,7 @@ class EnrollmentDetailsView extends StatelessWidget {
                   const SizedBox(height: 12),
                   TextField(
                     controller: manufacturer,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     enabled: !saving,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -171,6 +174,7 @@ class EnrollmentDetailsView extends StatelessWidget {
                   const SizedBox(height: 12),
                   TextField(
                     controller: notes,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     enabled: !saving,
                     maxLines: 3,
                     decoration: InputDecoration(

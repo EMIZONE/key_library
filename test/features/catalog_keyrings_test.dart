@@ -223,6 +223,27 @@ void main() {
     },
   );
 
+  testWidgets('tocar fuera del buscador le quita el foco', (tester) async {
+    final repository = FakeKeyProfileRepository();
+    await _saveKey(repository, 'CASA');
+    await tester.pumpWidget(
+      MaterialApp(home: CatalogScreen(dependencies: _dependencies(repository))),
+    );
+    await tester.pumpAndSettle();
+
+    final search = find.byKey(const ValueKey<String>('catalog-search-field'));
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: search, matching: find.byType(EditableText)),
+    );
+    await tester.tap(search);
+    await tester.pump();
+    expect(editable.focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.text('Catálogo de llaves'));
+    await tester.pump();
+    expect(editable.focusNode.hasFocus, isFalse);
+  });
+
   testWidgets('search filters keys and auto-expands matching sections', (
     tester,
   ) async {

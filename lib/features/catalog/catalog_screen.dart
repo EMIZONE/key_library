@@ -7,6 +7,7 @@ import '../../app/app_dependencies.dart';
 import '../../app/app_page_route.dart';
 import '../../app/app_theme.dart';
 import '../../app/app_version.dart';
+import '../../app/keyboard_dismiss.dart';
 import '../../app/motion.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
@@ -429,6 +430,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               content: TextField(
                 key: const ValueKey<String>('rename-key-field'),
                 controller: controller,
+                onTapOutside: dismissKeyboardOnTapOutside,
                 autofocus: true,
                 onSubmitted: (_) => submit(),
                 decoration: InputDecoration(
@@ -669,6 +671,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 return TextField(
                   key: const ValueKey<String>('catalog-search-field'),
                   controller: _searchController,
+                  onTapOutside: dismissKeyboardOnTapOutside,
                   onChanged: (String value) =>
                       _query.value = value.trim().toLowerCase(),
                   textInputAction: TextInputAction.search,

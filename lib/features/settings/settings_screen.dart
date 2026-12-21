@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_dependencies.dart';
 import '../../app/app_version.dart';
+import '../../app/keyboard_dismiss.dart';
 import '../../app/settings_controller.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/backup/backup_service.dart';
@@ -272,6 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     TextField(
                       key: const ValueKey<String>('delete-all-confirm-field'),
                       controller: controller,
+                      onTapOutside: dismissKeyboardOnTapOutside,
                       textCapitalization: TextCapitalization.characters,
                       onChanged: (_) {
                         if (error != null) setState(() => error = null);

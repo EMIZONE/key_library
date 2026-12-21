@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/keyboard_dismiss.dart';
 import '../../app/motion.dart';
 import '../../app/settings_controller.dart';
 import '../../domain/ports/key_profile_repository.dart';
@@ -462,6 +463,7 @@ Future<String?> showPinSetupDialog(BuildContext context, {String? title}) {
                   TextField(
                     key: const ValueKey<String>('pin-setup-first'),
                     controller: first,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     keyboardType: TextInputType.number,
                     obscureText: true,
                     maxLength: 6,
@@ -473,6 +475,7 @@ Future<String?> showPinSetupDialog(BuildContext context, {String? title}) {
                   TextField(
                     key: const ValueKey<String>('pin-setup-second'),
                     controller: second,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     keyboardType: TextInputType.number,
                     obscureText: true,
                     maxLength: 6,
@@ -550,6 +553,7 @@ Future<bool> showPinVerifyDialog(
                   TextField(
                     key: const ValueKey<String>('pin-verify-field'),
                     controller: controller,
+                    onTapOutside: dismissKeyboardOnTapOutside,
                     keyboardType: TextInputType.number,
                     obscureText: true,
                     maxLength: 6,
