@@ -155,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<bool> _defaultExport(String fileName, Uint8List bytes) async {
     final uri = await FilePicker.saveFile(
-      dialogTitle: 'Exportar copia de seguridad',
+      dialogTitle: AppStrings.of(context).t('Exportar copia de seguridad'),
       fileName: fileName,
       mimeType: 'application/gzip',
       bytes: bytes,
@@ -534,6 +534,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () => unawaited(_deleteAllData()),
                 ),
               ),
+              if (widget.dependencies.hasDimplePipeline) ...<Widget>[
+                _SectionTitle(title: s.t('Beta')),
+                Card(
+                  child: SwitchListTile(
+                    key: const ValueKey<String>('settings-beta-switch'),
+                    secondary: const Icon(Icons.science_outlined),
+                    title: Text(s.t('Funciones beta')),
+                    subtitle: Text(
+                      s.t(
+                        'Muestra las opciones experimentales, como las llaves de puntos (Beta).',
+                      ),
+                    ),
+                    value: settings.betaFeaturesEnabled,
+                    onChanged: (bool value) =>
+                        unawaited(settings.setBetaFeaturesEnabled(value)),
+                  ),
+                ),
+              ],
               _SectionTitle(title: s.t('Acerca de')),
               Card(
                 child: ListTile(

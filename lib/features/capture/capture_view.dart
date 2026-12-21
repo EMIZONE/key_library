@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_version.dart';
+import '../../app/motion.dart';
 import '../../domain/models/capture_region.dart';
 import '../../domain/ports/camera_capture.dart';
 import '../../domain/ports/embedding_extractor.dart';
@@ -74,8 +75,10 @@ class KeyCaptureView extends StatefulWidget {
 }
 
 class _KeyCaptureViewState extends State<KeyCaptureView>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final CaptureController _controller;
+  late final AnimationController _flashController;
+  bool _wasProcessing = false;
   Offset? _focusPoint;
   Timer? _focusTimer;
   double _scaleStartZoom = 1.0;
@@ -84,6 +87,10 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _flashController = AnimationController(
+      vsync: this,
+      duration: AppMotion.slow,
+    );
     _controller = CaptureController(
       capture: widget.camera,
       preprocessor: widget.preprocessor,
@@ -95,7 +102,19 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
       captureAllowed: widget.captureAllowed,
       active: widget.active,
     );
+    _controller.addListener(_handleControllerState);
     if (widget.active) unawaited(_controller.start());
+  }
+
+  void _handleControllerState() {
+    final processing = _controller.isProcessing;
+    if (processing && !_wasProcessing) _triggerFlash();
+    _wasProcessing = processing;
+  }
+
+  void _triggerFlash() {
+    if (!mounted || reduceMotionOf(context)) return;
+    _flashController.forward(from: 0);
   }
 
   @override
@@ -130,7 +149,9 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
   void dispose() {
     _focusTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_handleControllerState);
     _controller.dispose();
+    _flashController.dispose();
     super.dispose();
   }
 
@@ -210,10 +231,24 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
                     _PreviewPlaceholder(controller: _controller),
                   if (_controller.showPreview)
                     IgnorePointer(
-                      child: CustomPaint(
-                        painter: KeyGuidePainter(
-                          color: guideColor,
-                          guideRect: geometry?.guideRect,
+                      child: RepaintBoundary(
+                        child: TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(end: guideColor),
+                          duration: motionDuration(context, AppMotion.medium),
+                          curve: AppMotion.standard,
+                          builder:
+                              (
+                                BuildContext context,
+                                Color? color,
+                                Widget? child,
+                              ) {
+                                return CustomPaint(
+                                  painter: KeyGuidePainter(
+                                    color: color ?? guideColor,
+                                    guideRect: geometry?.guideRect,
+                                  ),
+                                );
+                              },
                         ),
                       ),
                     ),
@@ -238,16 +273,30 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
                   SafeArea(
                     child: Align(
                       alignment: Alignment.topCenter,
-                      child: _TopBar(
-                        header: widget.header,
-                        controller: _controller,
-                        sampleCount: widget.sampleCount,
-                        maxSamples: widget.maxSamples,
-                        allowAutoCapture: widget.allowAutoCapture,
-                        onExit: exit,
-                        onOpenSettings: widget.onOpenSettings,
-                        headerAccessory: widget.headerAccessory,
-                        onHelp: () => _showHelp(context, _controller.feedback),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          _TopBar(
+                            header: widget.header,
+                            controller: _controller,
+                            sampleCount: widget.sampleCount,
+                            maxSamples: widget.maxSamples,
+                            allowAutoCapture: widget.allowAutoCapture,
+                            onExit: exit,
+                            onOpenSettings: widget.onOpenSettings,
+                            headerAccessory: widget.headerAccessory,
+                            onHelp: () =>
+                                _showHelp(context, _controller.feedback),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                            child: _StatusPill(
+                              feedback: feedback,
+                              onTap: () =>
+                                  _showHelp(context, _controller.feedback),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -258,14 +307,6 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: _StatusPill(
-                              feedback: feedback,
-                              onTap: () =>
-                                  _showHelp(context, _controller.feedback),
-                            ),
-                          ),
                           if (_controller.hasManualControls &&
                               _controller.showPreview)
                             _ZoomChips(controller: _controller),
@@ -278,6 +319,20 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                  IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _flashController,
+                      builder: (BuildContext context, Widget? child) {
+                        final t = _flashController.value;
+                        if (t == 0) return const SizedBox.shrink();
+                        return ColoredBox(
+                          color: Colors.white.withAlpha(
+                            (110 * (1 - t)).round(),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -321,13 +376,15 @@ class _PreviewLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final ratio = source.previewAspectRatio;
     final aspect = ratio != null && ratio.isFinite && ratio > 0 ? ratio : 0.75;
-    return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          width: aspect * 1000,
-          height: 1000,
-          child: source.buildPreview(context),
+    return RepaintBoundary(
+      child: ClipRect(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: aspect * 1000,
+            height: 1000,
+            child: source.buildPreview(context),
+          ),
         ),
       ),
     );
@@ -341,6 +398,7 @@ class _PreviewPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final starting =
         controller.stage == CaptureLifecycleStage.starting ||
         controller.stage == CaptureLifecycleStage.idle;
@@ -358,9 +416,11 @@ class _PreviewPlaceholder extends StatelessWidget {
             ),
           const SizedBox(height: 16),
           Text(
-            starting
-                ? 'Abriendo cámara'
-                : 'Vista previa de cámara no disponible',
+            s.t(
+              starting
+                  ? 'Abriendo cámara'
+                  : 'Vista previa de cámara no disponible',
+            ),
             style: const TextStyle(color: Colors.white70),
           ),
         ],
@@ -520,7 +580,9 @@ class _RoundIconButton extends StatelessWidget {
         child: InkResponse(
           onTap: onTap,
           radius: 24,
-          child: Container(
+          child: AnimatedContainer(
+            duration: motionDuration(context, AppMotion.fast),
+            curve: AppMotion.standard,
             width: 42,
             height: 42,
             margin: const EdgeInsets.symmetric(horizontal: 2),
@@ -550,13 +612,19 @@ class _ProgressDots extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return Semantics(
-      label: 'Tomas de referencia $count de $maxSamples',
+      label: s.tf(
+        'Tomas de referencia {count} de {maxSamples}',
+        <String, Object?>{'count': count, 'maxSamples': maxSamples},
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           for (var i = 0; i < maxSamples; i++)
-            Container(
+            AnimatedContainer(
+              duration: motionDuration(context, AppMotion.medium),
+              curve: AppMotion.standard,
               width: i < count ? 14 : 8,
               height: 8,
               margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -590,6 +658,8 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final message = s.localizeMessage(feedback.shortMessage);
     final isRejection = feedback.persistent;
     final color =
         isRejection &&
@@ -599,11 +669,13 @@ class _StatusPill extends StatelessWidget {
         : _feedbackColor(feedback.state);
     final Widget pill = Semantics(
       button: true,
-      label: feedback.shortMessage,
+      label: message,
       child: GestureDetector(
         key: const ValueKey<String>('camera-feedback'),
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: motionDuration(context, AppMotion.medium),
+          curve: AppMotion.standard,
           constraints: const BoxConstraints(maxWidth: 360),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           decoration: BoxDecoration(
@@ -628,7 +700,7 @@ class _StatusPill extends StatelessWidget {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  feedback.shortMessage,
+                  message,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -715,7 +787,9 @@ class _ZoomChips extends StatelessWidget {
         child: GestureDetector(
           key: ValueKey<String>('zoom-${value.round()}x'),
           onTap: () => unawaited(controller.setZoom(value)),
-          child: Container(
+          child: AnimatedContainer(
+            duration: motionDuration(context, AppMotion.fast),
+            curve: AppMotion.standard,
             width: 40,
             height: 40,
             alignment: Alignment.center,
@@ -812,32 +886,41 @@ class _CaptureControls extends StatelessWidget {
               onTap: canCapture
                   ? () => unawaited(controller.captureNow())
                   : null,
-              child: Container(
-                width: 82,
-                height: 82,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: canCapture ? Colors.white : Colors.white38,
-                    width: 4,
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(7),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: canCapture ? Colors.white : Colors.white24,
+              child: AnimatedScale(
+                scale: processing ? 0.9 : 1.0,
+                duration: motionDuration(context, AppMotion.fast),
+                curve: AppMotion.standard,
+                child: AnimatedContainer(
+                  duration: motionDuration(context, AppMotion.fast),
+                  curve: AppMotion.standard,
+                  width: 82,
+                  height: 82,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: canCapture ? Colors.white : Colors.white38,
+                      width: 4,
                     ),
-                    child: processing
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 3,
-                              color: Colors.black54,
-                            ),
-                          )
-                        : null,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(7),
+                    child: AnimatedContainer(
+                      duration: motionDuration(context, AppMotion.fast),
+                      curve: AppMotion.standard,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: canCapture ? Colors.white : Colors.white24,
+                      ),
+                      child: processing
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 3,
+                                color: Colors.black54,
+                              ),
+                            )
+                          : null,
+                    ),
                   ),
                 ),
               ),
@@ -915,6 +998,7 @@ void _showHelp(BuildContext context, CameraFeedback feedback) {
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    sheetAnimationStyle: kAppSheetAnimationStyle,
     backgroundColor: Theme.of(context).colorScheme.surface,
     builder: (BuildContext sheetContext) {
       final theme = Theme.of(sheetContext);
@@ -927,7 +1011,7 @@ void _showHelp(BuildContext context, CameraFeedback feedback) {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(
-                feedback.shortMessage,
+                s.localizeMessage(feedback.shortMessage),
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -935,7 +1019,10 @@ void _showHelp(BuildContext context, CameraFeedback feedback) {
               if (feedback.details != null &&
                   feedback.details!.trim().isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),
-                Text(feedback.details!, style: theme.textTheme.bodyMedium),
+                Text(
+                  s.localizeMessage(feedback.details!),
+                  style: theme.textTheme.bodyMedium,
+                ),
               ],
               const SizedBox(height: 18),
               Text(
@@ -948,7 +1035,7 @@ void _showHelp(BuildContext context, CameraFeedback feedback) {
               Text(
                 s.t(
                   '• Sujeta la llave por la cabeza o el llavero, o colócala sobre una superficie que contraste con ella.\n'
-                  '• Pon la pala y los dientes dentro de la guía redondeada en cualquier ángulo. No tapes los dientes con los dedos.\n'
+                  '• Pon la pala y los dientes dentro de la guía en cualquier ángulo. No tapes los dientes con los dedos.\n'
                   '• Sujeta el teléfono aproximadamente encima de la pala. No hace falta un tapete impreso.\n'
                   '• Toma dos o tres fotos cambiando el ángulo o girando la llave entre tomas. Las llaves giradas o al revés se reconocen automáticamente.\n'
                   '• Toca la vista previa para enfocar, pellizca para acercar o usa los botones 1× y 2×.',

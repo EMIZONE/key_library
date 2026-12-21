@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/keyring.dart';
+import '../../l10n/app_strings.dart';
 
 class KeyColorChoice {
   const KeyColorChoice(this.name, this.color);
@@ -69,6 +70,7 @@ Future<KeyColorSelection?> showKeyColorPicker(
   return showDialog<KeyColorSelection>(
     context: context,
     builder: (BuildContext dialogContext) {
+      final s = AppStrings.of(dialogContext);
       int? selected = selectedValue;
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) {
@@ -82,7 +84,7 @@ Future<KeyColorSelection?> showKeyColorPicker(
                 children: <Widget>[
                   _ColorDot(
                     key: const ValueKey<String>('color-choice-none'),
-                    label: 'Sin color',
+                    label: s.t('Sin color'),
                     color: scheme.surfaceContainerHighest,
                     selected: selected == null,
                     onTap: () => setState(() => selected = null),
@@ -92,7 +94,7 @@ Future<KeyColorSelection?> showKeyColorPicker(
                       key: ValueKey<String>(
                         'color-choice-${choice.name.toLowerCase()}',
                       ),
-                      label: choice.name,
+                      label: s.t(choice.name),
                       color: choice.color,
                       selected: selected == colorToValue(choice.color),
                       onTap: () =>
@@ -104,14 +106,14 @@ Future<KeyColorSelection?> showKeyColorPicker(
             actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Cancelar'),
+                child: Text(s.t('Cancelar')),
               ),
               FilledButton(
                 key: const ValueKey<String>('color-picker-save'),
                 onPressed: () => Navigator.of(
                   dialogContext,
                 ).pop(KeyColorSelection(selected)),
-                child: const Text('Aplicar'),
+                child: Text(s.t('Aplicar')),
               ),
             ],
           );
@@ -192,13 +194,16 @@ Future<KeyringDraft?> showKeyringEditDialog(
   return showDialog<KeyringDraft>(
     context: context,
     builder: (BuildContext dialogContext) {
+      final s = AppStrings.of(dialogContext);
       String? errorText;
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) {
           void submit() {
             final trimmed = controller.text.trim();
             if (trimmed.isEmpty) {
-              setState(() => errorText = 'Escribe un nombre para el llavero.');
+              setState(
+                () => errorText = s.t('Escribe un nombre para el llavero.'),
+              );
               return;
             }
             Navigator.of(
@@ -207,7 +212,9 @@ Future<KeyringDraft?> showKeyringEditDialog(
           }
 
           return AlertDialog(
-            title: Text(existing == null ? 'Nuevo llavero' : 'Editar llavero'),
+            title: Text(
+              existing == null ? s.t('Nuevo llavero') : s.t('Editar llavero'),
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -225,14 +232,14 @@ Future<KeyringDraft?> showKeyringEditDialog(
                       }
                     },
                     decoration: InputDecoration(
-                      labelText: 'Nombre del llavero',
+                      labelText: s.t('Nombre del llavero'),
                       border: const OutlineInputBorder(),
                       errorText: errorText,
                     ),
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Color del icono',
+                    s.t('Color del icono'),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                   const SizedBox(height: 8),
@@ -242,7 +249,7 @@ Future<KeyringDraft?> showKeyringEditDialog(
                     children: <Widget>[
                       _PaletteChoice(
                         key: const ValueKey<String>('keyring-color-none'),
-                        label: 'Sin color',
+                        label: s.t('Sin color'),
                         color: Theme.of(
                           context,
                         ).colorScheme.surfaceContainerHighest,
@@ -254,7 +261,7 @@ Future<KeyringDraft?> showKeyringEditDialog(
                           key: ValueKey<String>(
                             'keyring-color-${choice.name.toLowerCase()}',
                           ),
-                          label: choice.name,
+                          label: s.t(choice.name),
                           color: choice.color,
                           selected: colorValue == colorToValue(choice.color),
                           onTap: () => setState(
@@ -269,12 +276,12 @@ Future<KeyringDraft?> showKeyringEditDialog(
             actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Cancelar'),
+                child: Text(s.t('Cancelar')),
               ),
               FilledButton(
                 key: const ValueKey<String>('keyring-edit-save'),
                 onPressed: submit,
-                child: Text(existing == null ? 'Crear' : 'Guardar'),
+                child: Text(existing == null ? s.t('Crear') : s.t('Guardar')),
               ),
             ],
           );
@@ -353,6 +360,7 @@ Future<Set<int>?> showKeyringMultiSelectDialog(
   return showDialog<Set<int>>(
     context: context,
     builder: (BuildContext dialogContext) {
+      final s = AppStrings.of(dialogContext);
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) {
           Future<void> create() async {
@@ -376,10 +384,12 @@ Future<Set<int>?> showKeyringMultiSelectDialog(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     if (working.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          'Aún no hay llaveros. Crea uno para agrupar esta llave.',
+                          s.t(
+                            'Aún no hay llaveros. Crea uno para agrupar esta llave.',
+                          ),
                         ),
                       ),
                     Wrap(
@@ -416,7 +426,7 @@ Future<Set<int>?> showKeyringMultiSelectDialog(
                       key: const ValueKey<String>('keyring-create-inline'),
                       onPressed: onCreateKeyring == null ? null : create,
                       icon: const Icon(Icons.add),
-                      label: const Text('Nuevo llavero'),
+                      label: Text(s.t('Nuevo llavero')),
                     ),
                   ],
                 ),
@@ -425,13 +435,13 @@ Future<Set<int>?> showKeyringMultiSelectDialog(
             actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Cancelar'),
+                child: Text(s.t('Cancelar')),
               ),
               FilledButton(
                 key: const ValueKey<String>('keyring-multi-save'),
                 onPressed: () =>
                     Navigator.of(dialogContext).pop(Set<int>.from(selected)),
-                child: const Text('Guardar'),
+                child: Text(s.t('Guardar')),
               ),
             ],
           );

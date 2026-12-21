@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app_dependencies.dart';
+import '../../app/app_page_route.dart';
 import '../../app/app_theme.dart';
 import '../../app/app_version.dart';
+import '../../app/motion.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
@@ -30,14 +32,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
   late final CatalogController _controller;
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _collapsed = <int>{};
-  String _query = '';
+  final ValueNotifier<String> _query = ValueNotifier<String>('');
   static const int _unassignedSectionKey = -1;
   static const Duration _undoDeleteWindow = Duration(seconds: 5);
   final Set<int> _hiddenProfileIds = <int>{};
   final Set<int> _hiddenKeyringIds = <int>{};
+
+  /// Profiles whose exit animation is still running. They stay in the list
+  /// until [_finishLeavingKey] hides them for good.
+  final Set<int> _leavingProfileIds = <int>{};
   Timer? _pendingDeleteTimer;
   Future<void> Function()? _pendingDeleteAction;
-  double _fabTurns = 0;
 
   @override
   void initState() {
@@ -59,8 +64,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
       unawaited(pending());
     }
     _searchController.dispose();
+    _query.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _finishLeavingKey(int id) {
+    if (!mounted || !_leavingProfileIds.contains(id)) return;
+    setState(() {
+      _leavingProfileIds.remove(id);
+      _hiddenProfileIds.add(id);
+    });
   }
 
   void _scheduleDelete({
@@ -103,7 +117,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final lockService = widget.dependencies.lockService;
     if (settings == null || lockService == null) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (BuildContext context) => SettingsScreen(
           dependencies: widget.dependencies,
           settings: settings,
@@ -124,7 +138,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   Future<void> _openEnroll({Set<int>? initialKeyringIds}) async {
     final saved = await Navigator.of(context).push<KeyProfile>(
-      MaterialPageRoute<KeyProfile>(
+      AppPageRoute<KeyProfile>(
         builder: (BuildContext context) => EnrollScreen(
           dependencies: widget.dependencies,
           initialKeyringIds: initialKeyringIds ?? const <int>{},
@@ -133,27 +147,35 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
     if (!mounted) return;
     if (saved != null) {
+      final s = AppStrings.of(context);
       final names = <String>[
         for (final keyring in _controller.keyrings)
           if (initialKeyringIds?.contains(keyring.id) == true) keyring.name,
       ];
       _showMessage(
         names.isEmpty
-            ? 'Llave «${saved.keywayCode}» guardada.'
-            : 'Llave «${saved.keywayCode}» guardada en ${names.map((n) => '«$n»').join(', ')}.',
+            ? s.tf('Llave «{name}» guardada.', <String, Object?>{
+                'name': saved.keywayCode,
+              })
+            : s.tf('Llave «{name}» guardada en {keyrings}.', <String, Object?>{
+                'name': saved.keywayCode,
+                'keyrings': names.map((n) => '«$n»').join(', '),
+              }),
       );
     }
     await _controller.load();
   }
 
-  Future<void> _openDetail(KeyProfile profile) async {
+  Future<void> _openDetail(KeyProfile profile, String heroTag) async {
     final id = profile.id;
     if (id == null) return;
     await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+      AppPageRoute<bool>(
         builder: (BuildContext context) => ProfileDetailScreen(
           dependencies: widget.dependencies,
           profileId: id,
+          initialProfile: profile,
+          heroTag: heroTag,
         ),
       ),
     );
@@ -164,10 +186,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      sheetAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 280),
-        reverseDuration: Duration(milliseconds: 200),
-      ),
+      sheetAnimationStyle: kAppSheetAnimationStyle,
       builder: (BuildContext sheetContext) {
         final theme = Theme.of(sheetContext);
         final s = AppStrings.of(sheetContext);
@@ -239,17 +258,22 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   Future<Keyring?> _createKeyring() async {
     final draft = await showKeyringEditDialog(context);
-    if (draft == null) return null;
+    if (draft == null || !mounted) return null;
+    final s = AppStrings.of(context);
     try {
       final created = await widget.dependencies.repository.createKeyring(
         name: draft.name,
         colorValue: draft.colorValue,
       );
-      _showMessage('Llavero «${created.name}» creado.');
+      _showMessage(
+        s.tf('Llavero «{name}» creado.', <String, Object?>{
+          'name': created.name,
+        }),
+      );
       await _controller.load();
       return created;
     } on Object {
-      _showMessage('No se pudo crear el llavero.');
+      _showMessage(s.t('No se pudo crear el llavero.'));
       return null;
     }
   }
@@ -257,6 +281,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _editKeyring(Keyring keyring) async {
     final draft = await showKeyringEditDialog(context, existing: keyring);
     if (draft == null || !mounted) return;
+    final s = AppStrings.of(context);
     try {
       await widget.dependencies.repository.updateKeyring(
         keyring.copyWith(
@@ -265,33 +290,40 @@ class _CatalogScreenState extends State<CatalogScreen> {
           clearColor: draft.colorValue == null,
         ),
       );
-      _showMessage('Llavero actualizado.');
+      _showMessage(s.t('Llavero actualizado.'));
       await _controller.load();
     } on Object {
-      _showMessage('No se pudo actualizar el llavero.');
+      _showMessage(s.t('No se pudo actualizar el llavero.'));
     }
   }
 
   Future<void> _deleteKeyring(Keyring keyring) async {
     final id = keyring.id;
     if (id == null) return;
+    final s = AppStrings.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: Text('¿Eliminar llavero «${keyring.name}»?'),
-          content: const Text(
-            'Las llaves no se eliminarán: solo dejarán de estar agrupadas en este llavero.',
+          title: Text(
+            s.tf('¿Eliminar llavero «{name}»?', <String, Object?>{
+              'name': keyring.name,
+            }),
+          ),
+          content: Text(
+            s.t(
+              'Las llaves no se eliminarán: solo dejarán de estar agrupadas en este llavero.',
+            ),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
+              child: Text(s.t('Cancelar')),
             ),
             FilledButton(
               key: const ValueKey<String>('confirm-delete-keyring'),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Eliminar'),
+              child: Text(s.t('Eliminar')),
             ),
           ],
         );
@@ -301,12 +333,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
     unawaited(HapticFeedback.mediumImpact());
     setState(() => _hiddenKeyringIds.add(id));
     _scheduleDelete(
-      undoMessage: 'Llavero «${keyring.name}» eliminado.',
+      undoMessage: s.tf('Llavero «{name}» eliminado.', <String, Object?>{
+        'name': keyring.name,
+      }),
       deleteAction: () async {
         try {
           await widget.dependencies.repository.deleteKeyring(id);
         } on Object {
-          if (mounted) _showMessage('No se pudo eliminar el llavero.');
+          if (mounted) _showMessage(s.t('No se pudo eliminar el llavero.'));
         }
         if (mounted) {
           _hiddenKeyringIds.remove(id);
@@ -324,9 +358,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _editKeyLlaveros(KeyProfile profile) async {
     final id = profile.id;
     if (id == null) return;
+    final s = AppStrings.of(context);
     final selected = await showKeyringMultiSelectDialog(
       context,
-      title: 'Llaveros de «${profile.keywayCode}»',
+      title: s.tf('Llaveros de «{name}»', <String, Object?>{
+        'name': profile.keywayCode,
+      }),
       keyrings: _controller.keyrings,
       selectedIds: _controller.keyringsByProfile[id] ?? const <int>{},
       onCreateKeyring: (_) => _createKeyring(),
@@ -334,17 +371,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (selected == null || !mounted) return;
     try {
       await widget.dependencies.repository.setProfileKeyrings(id, selected);
-      _showMessage('Llaveros actualizados.');
+      _showMessage(s.t('Llaveros actualizados.'));
       await _controller.load();
     } on Object {
-      _showMessage('No se pudieron actualizar los llaveros.');
+      _showMessage(s.t('No se pudieron actualizar los llaveros.'));
     }
   }
 
   Future<void> _changeKeyColor(KeyProfile profile) async {
+    final s = AppStrings.of(context);
     final selection = await showKeyColorPicker(
       context,
-      title: 'Color de «${profile.keywayCode}»',
+      title: s.tf('Color de «{name}»', <String, Object?>{
+        'name': profile.keywayCode,
+      }),
       selectedValue: profile.colorValue,
     );
     if (selection == null || !mounted) return;
@@ -355,14 +395,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
           clearColor: selection.colorValue == null,
         ),
       );
-      _showMessage('Color actualizado.');
+      _showMessage(s.t('Color actualizado.'));
       await _controller.load();
     } on Object {
-      _showMessage('No se pudo cambiar el color.');
+      _showMessage(s.t('No se pudo cambiar el color.'));
     }
   }
 
   Future<void> _renameKey(KeyProfile profile) async {
+    final s = AppStrings.of(context);
     final controller = TextEditingController(text: profile.keywayCode);
     final newName = await showDialog<String>(
       context: context,
@@ -374,8 +415,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
               final trimmed = controller.text.trim();
               if (trimmed.isEmpty) {
                 setState(
-                  () =>
-                      errorText = 'El código de la llave no puede estar vacío.',
+                  () => errorText = s.t(
+                    'El código de la llave no puede estar vacío.',
+                  ),
                 );
                 return;
               }
@@ -383,14 +425,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
             }
 
             return AlertDialog(
-              title: const Text('Renombrar llave'),
+              title: Text(s.t('Renombrar llave')),
               content: TextField(
                 key: const ValueKey<String>('rename-key-field'),
                 controller: controller,
                 autofocus: true,
                 onSubmitted: (_) => submit(),
                 decoration: InputDecoration(
-                  labelText: 'Código o nombre de la llave',
+                  labelText: s.t('Código o nombre de la llave'),
                   border: const OutlineInputBorder(),
                   errorText: errorText,
                 ),
@@ -398,12 +440,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
               actions: <Widget>[
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Cancelar'),
+                  child: Text(s.t('Cancelar')),
                 ),
                 FilledButton(
                   key: const ValueKey<String>('rename-key-save'),
                   onPressed: submit,
-                  child: const Text('Guardar'),
+                  child: Text(s.t('Guardar')),
                 ),
               ],
             );
@@ -416,33 +458,40 @@ class _CatalogScreenState extends State<CatalogScreen> {
       await widget.dependencies.repository.updateProfileMetadata(
         profile.copyWith(keywayCode: newName),
       );
-      _showMessage('Llave renombrada.');
+      _showMessage(s.t('Llave renombrada.'));
       await _controller.load();
     } on Object {
-      _showMessage('No se pudo renombrar la llave.');
+      _showMessage(s.t('No se pudo renombrar la llave.'));
     }
   }
 
   Future<void> _deleteKey(KeyProfile profile) async {
     final id = profile.id;
     if (id == null) return;
+    final s = AppStrings.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: Text('¿Eliminar llave «${profile.keywayCode}»?'),
-          content: const Text(
-            'Se borrarán sus referencias y fotos guardadas. Esta acción no se puede deshacer.',
+          title: Text(
+            s.tf('¿Eliminar llave «{name}»?', <String, Object?>{
+              'name': profile.keywayCode,
+            }),
+          ),
+          content: Text(
+            s.t(
+              'Se borrarán sus referencias y fotos guardadas. Esta acción no se puede deshacer.',
+            ),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
+              child: Text(s.t('Cancelar')),
             ),
             FilledButton(
               key: const ValueKey<String>('confirm-delete-key'),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Eliminar'),
+              child: Text(s.t('Eliminar')),
             ),
           ],
         );
@@ -450,24 +499,30 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
     if (confirmed != true || !mounted) return;
     unawaited(HapticFeedback.mediumImpact());
-    setState(() => _hiddenProfileIds.add(id));
+    setState(() => _leavingProfileIds.add(id));
     _scheduleDelete(
-      undoMessage: 'Llave «${profile.keywayCode}» eliminada.',
+      undoMessage: s.tf('Llave «{name}» eliminada.', <String, Object?>{
+        'name': profile.keywayCode,
+      }),
       deleteAction: () async {
         try {
           await widget.dependencies.repository.deleteProfile(id);
         } on Object {
-          if (mounted) _showMessage('No se pudo eliminar la llave.');
+          if (mounted) _showMessage(s.t('No se pudo eliminar la llave.'));
         }
         if (mounted) {
           _hiddenProfileIds.remove(id);
+          _leavingProfileIds.remove(id);
           setState(() {});
           await _controller.load();
         }
       },
       onUndo: () {
         if (!mounted) return;
-        setState(() => _hiddenProfileIds.remove(id));
+        setState(() {
+          _hiddenProfileIds.remove(id);
+          _leavingProfileIds.remove(id);
+        });
       },
     );
   }
@@ -507,13 +562,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     return Scaffold(
       appBar: AppBar(
         title: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(AppStrings.of(context).t('Catálogo de llaves')),
+            Text(s.t('Catálogo de llaves')),
             Text(
               AppVersion.display,
               key: const ValueKey<String>('app-version'),
@@ -529,15 +585,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
               widget.dependencies.lockService != null)
             IconButton(
               key: const ValueKey<String>('settings-button'),
-              tooltip: AppStrings.of(context).t('Configuración'),
+              tooltip: s.t('Configuración'),
               onPressed: _openSettings,
               icon: const Icon(Icons.settings_outlined),
             ),
           IconButton(
             key: const ValueKey<String>('scan-history-button'),
-            tooltip: AppStrings.of(context).t('Escaneos recientes'),
+            tooltip: s.t('Escaneos recientes'),
             onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
+              AppPageRoute<void>(
                 builder: (BuildContext context) =>
                     ScanHistoryScreen(dependencies: widget.dependencies),
               ),
@@ -549,54 +605,83 @@ class _CatalogScreenState extends State<CatalogScreen> {
       body: ListenableBuilder(
         listenable: _controller,
         builder: (BuildContext context, Widget? child) {
+          final Widget content;
           if (_controller.isLoading && _controller.profiles.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (_controller.error != null && _controller.profiles.isEmpty) {
-            return _ErrorState(
-              message: _controller.error!,
+            content = const Center(
+              key: ValueKey<String>('catalog-loading'),
+              child: CircularProgressIndicator(),
+            );
+          } else if (_controller.error != null &&
+              _controller.profiles.isEmpty) {
+            content = _ErrorState(
+              key: const ValueKey<String>('catalog-error'),
+              message: s.localizeMessage(_controller.error!),
               onRetry: () => unawaited(_controller.load()),
             );
+          } else if (_controller.profiles.isEmpty &&
+              _controller.keyrings.isEmpty) {
+            content = _EmptyCatalog(
+              key: const ValueKey<String>('catalog-empty'),
+              onAdd: _showAddSheet,
+            );
+          } else {
+            content = _buildContent(context, theme, s);
           }
-          if (_controller.profiles.isEmpty && _controller.keyrings.isEmpty) {
-            return _EmptyCatalog(onAdd: _showAddSheet);
-          }
-          return Column(
-            children: <Widget>[
-              if (_controller.missingEmbeddingCount > 0)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.errorContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${_controller.missingEmbeddingCount} llave(s) necesitan volver a enrolarse para el modelo actual.',
-                    style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                  ),
+          return AnimatedSwitcher(
+            duration: motionDuration(context, AppMotion.medium),
+            switchInCurve: AppMotion.standard,
+            switchOutCurve: AppMotion.exit,
+            child: content,
+          );
+        },
+      ),
+      floatingActionButton: _CatalogAddFab(onPressed: _showAddSheet),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, ThemeData theme, AppStrings s) {
+    return KeyedSubtree(
+      key: const ValueKey<String>('catalog-content'),
+      child: Column(
+        children: <Widget>[
+          if (_controller.missingEmbeddingCount > 0)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                s.tf(
+                  '{count} llave(s) necesitan volver a enrolarse para el modelo actual.',
+                  <String, Object?>{'count': _controller.missingEmbeddingCount},
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                child: TextField(
+                style: TextStyle(color: theme.colorScheme.onErrorContainer),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: ValueListenableBuilder<String>(
+              valueListenable: _query,
+              builder: (BuildContext context, String query, Widget? child) {
+                return TextField(
                   key: const ValueKey<String>('catalog-search-field'),
                   controller: _searchController,
                   onChanged: (String value) =>
-                      setState(() => _query = value.trim().toLowerCase()),
+                      _query.value = value.trim().toLowerCase(),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: AppStrings.of(
-                      context,
-                    ).t('Buscar por código, fabricante o llavero'),
+                    hintText: s.t('Buscar por código, fabricante o llavero'),
                     prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _query.isEmpty
+                    suffixIcon: query.isEmpty
                         ? null
                         : IconButton(
-                            tooltip: 'Limpiar búsqueda',
+                            tooltip: s.t('Limpiar búsqueda'),
                             onPressed: () {
                               _searchController.clear();
-                              setState(() => _query = '');
+                              _query.value = '';
                             },
                             icon: const Icon(Icons.clear),
                           ),
@@ -607,37 +692,33 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       borderSide: BorderSide.none,
                     ),
                   ),
-                ),
+                );
+              },
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _controller.load,
+              child: ValueListenableBuilder<String>(
+                valueListenable: _query,
+                builder: (BuildContext context, String query, Widget? child) {
+                  return AnimatedSwitcher(
+                    duration: motionDuration(context, AppMotion.medium),
+                    switchInCurve: AppMotion.standard,
+                    switchOutCurve: AppMotion.exit,
+                    child: _buildSections(context, query),
+                  );
+                },
               ),
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: _controller.load,
-                  child: _buildSections(context),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-      floatingActionButton: FloatingActionButton(
-        key: const ValueKey<String>('add-catalog-button'),
-        tooltip: AppStrings.of(context).t('Añadir llave o llavero'),
-        onPressed: () {
-          unawaited(HapticFeedback.selectionClick());
-          setState(() => _fabTurns += 0.125);
-          unawaited(_showAddSheet());
-        },
-        child: AnimatedRotation(
-          turns: _fabTurns,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutBack,
-          child: const Icon(Icons.add),
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildSections(BuildContext context) {
+  Widget _buildSections(BuildContext context, String query) {
+    final s = AppStrings.of(context);
     final keyrings = _controller.keyrings
         .where((keyring) => !_hiddenKeyringIds.contains(keyring.id))
         .toList(growable: false);
@@ -645,8 +726,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         .where((profile) => !_hiddenProfileIds.contains(profile.id))
         .toList(growable: false);
     final memberships = _controller.keyringsByProfile;
-    final query = _query;
-    final sections = <Widget>[];
+    final slivers = <Widget>[];
     var hasAnyMatch = false;
 
     for (final keyring in keyrings) {
@@ -666,8 +746,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
       if (query.isNotEmpty && !nameMatches && keys.isEmpty) continue;
       hasAnyMatch = true;
       final collapsed = _collapsed.contains(id);
-      sections.add(
-        _SectionCard(
+      slivers.add(
+        _CatalogSectionSliver(
           sectionKey: 'keyring-section-$id',
           icon: Icons.folder_outlined,
           colorValue: keyring.colorValue,
@@ -683,7 +763,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
           }),
           menu: PopupMenuButton<String>(
             key: ValueKey<String>('keyring-menu-$id'),
-            tooltip: 'Opciones del llavero',
+            tooltip: s.t('Opciones del llavero'),
             onSelected: (String action) {
               switch (action) {
                 case 'edit':
@@ -694,61 +774,56 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   unawaited(_deleteKeyring(keyring));
               }
             },
-            itemBuilder: (BuildContext context) =>
-                const <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
-                    value: 'edit',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.edit_outlined),
-                      title: Text('Renombrar o cambiar color'),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'add_key',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.add_a_photo_outlined),
-                      title: Text('Añadir llave'),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'delete',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.delete_outline),
-                      title: Text('Eliminar llavero'),
-                    ),
-                  ),
-                ],
-          ),
-          child: keys.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: Row(
-                    children: <Widget>[
-                      const Expanded(
-                        child: Text('Este llavero aún no tiene llaves.'),
-                      ),
-                      TextButton.icon(
-                        key: ValueKey<String>('keyring-add-key-$id'),
-                        onPressed: () => unawaited(
-                          _openEnroll(initialKeyringIds: <int>{id}),
-                        ),
-                        icon: const Icon(Icons.add_a_photo_outlined),
-                        label: const Text('Añadir llave'),
-                      ),
-                    ],
-                  ),
-                )
-              : _KeyList(
-                  keys: keys,
-                  onOpen: _openDetail,
-                  onAction: _handleKeyAction,
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'edit',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.edit_outlined),
+                  title: Text(s.t('Renombrar o cambiar color')),
                 ),
+              ),
+              PopupMenuItem<String>(
+                value: 'add_key',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.add_a_photo_outlined),
+                  title: Text(s.t('Añadir llave')),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.delete_outline),
+                  title: Text(s.t('Eliminar llavero')),
+                ),
+              ),
+            ],
+          ),
+          emptyChild: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Row(
+              children: <Widget>[
+                Expanded(child: Text(s.t('Este llavero aún no tiene llaves.'))),
+                TextButton.icon(
+                  key: ValueKey<String>('keyring-add-key-$id'),
+                  onPressed: () =>
+                      unawaited(_openEnroll(initialKeyringIds: <int>{id})),
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: Text(s.t('Añadir llave')),
+                ),
+              ],
+            ),
+          ),
+          keys: keys,
+          isLeaving: (int profileId) => _leavingProfileIds.contains(profileId),
+          onExitCompleted: _finishLeavingKey,
+          onOpen: _openDetail,
+          onAction: _handleKeyAction,
         ),
       );
     }
@@ -763,12 +838,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (unassigned.isNotEmpty) {
       hasAnyMatch = true;
       final collapsed = _collapsed.contains(_unassignedSectionKey);
-      sections.add(
-        _SectionCard(
+      slivers.add(
+        _CatalogSectionSliver(
           sectionKey: 'keyring-section-unassigned',
           icon: Icons.key_outlined,
           colorValue: null,
-          title: AppStrings.of(context).t('Sin llavero'),
+          title: s.t('Sin llavero'),
           count: unassigned.length,
           collapsed: collapsed,
           onToggle: () => setState(() {
@@ -778,41 +853,92 @@ class _CatalogScreenState extends State<CatalogScreen> {
               _collapsed.add(_unassignedSectionKey);
             }
           }),
-          child: _KeyList(
-            keys: unassigned,
-            onOpen: _openDetail,
-            onAction: _handleKeyAction,
-          ),
+          keys: unassigned,
+          isLeaving: (int profileId) => _leavingProfileIds.contains(profileId),
+          onExitCompleted: _finishLeavingKey,
+          onOpen: _openDetail,
+          onAction: _handleKeyAction,
         ),
       );
     }
 
     if (!hasAnyMatch) {
-      return ListView(
+      return CustomScrollView(
+        key: const ValueKey<String>('catalog-no-match'),
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const <Widget>[
-          SizedBox(height: 80),
-          Icon(Icons.search_off, size: 56),
-          SizedBox(height: 12),
-          Center(
-            child: Text(
-              'No se encontraron llaves ni llaveros.',
-              textAlign: TextAlign.center,
+        slivers: <Widget>[
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(Icons.search_off, size: 56),
+                    const SizedBox(height: 12),
+                    Text(
+                      s.t('No se encontraron llaves ni llaveros.'),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
       );
     }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 96),
-      children: sections,
+    return CustomScrollView(
+      key: const ValueKey<String>('catalog-sections'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: <Widget>[
+        const SliverToBoxAdapter(child: SizedBox(height: 4)),
+        ...slivers,
+        const SliverToBoxAdapter(child: SizedBox(height: 96)),
+      ],
     );
   }
 }
 
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({
+/// Floating action button with its own rotation state so tapping it does not
+/// rebuild the catalog.
+class _CatalogAddFab extends StatefulWidget {
+  const _CatalogAddFab({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  State<_CatalogAddFab> createState() => _CatalogAddFabState();
+}
+
+class _CatalogAddFabState extends State<_CatalogAddFab> {
+  double _turns = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return FloatingActionButton(
+      key: const ValueKey<String>('add-catalog-button'),
+      tooltip: s.t('Añadir llave o llavero'),
+      onPressed: () {
+        unawaited(HapticFeedback.selectionClick());
+        setState(() => _turns += 0.125);
+        widget.onPressed();
+      },
+      child: AnimatedRotation(
+        turns: _turns,
+        duration: motionDuration(context, AppMotion.medium),
+        curve: AppMotion.emphasized,
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class _CatalogSectionSliver extends StatelessWidget {
+  const _CatalogSectionSliver({
     required this.sectionKey,
     required this.icon,
     required this.colorValue,
@@ -820,8 +946,13 @@ class _SectionCard extends StatelessWidget {
     required this.count,
     required this.collapsed,
     required this.onToggle,
-    required this.child,
+    required this.keys,
+    required this.isLeaving,
+    required this.onExitCompleted,
+    required this.onOpen,
+    required this.onAction,
     this.menu,
+    this.emptyChild,
   });
 
   final String sectionKey;
@@ -831,174 +962,231 @@ class _SectionCard extends StatelessWidget {
   final int count;
   final bool collapsed;
   final VoidCallback onToggle;
-  final Widget child;
+  final List<KeyProfile> keys;
+  final bool Function(int profileId) isLeaving;
+  final ValueChanged<int> onExitCompleted;
+  final Future<void> Function(KeyProfile profile, String heroTag) onOpen;
+  final Future<void> Function(KeyProfile profile, String action) onAction;
   final Widget? menu;
+  final Widget? emptyChild;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final borderColor = catalogSectionBorderColor(context, colorValue);
     final headerTint = catalogSectionHeaderTint(context, colorValue);
-    return Card(
-      key: ValueKey<String>(sectionKey),
-      margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+    final radius = BorderRadius.circular(16);
+    final cardColor =
+        theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+    final headerShape = RoundedRectangleBorder(
+      borderRadius: collapsed
+          ? radius
+          : const BorderRadius.vertical(top: Radius.circular(16)),
+    );
+
+    final header = Material(
+      color: headerTint,
+      shape: headerShape,
       clipBehavior: Clip.antiAlias,
-      color: theme.cardTheme.color,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: borderColor, width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Material(
-            color: headerTint,
-            child: InkWell(
-              key: ValueKey<String>('$sectionKey-header'),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                onToggle();
-              },
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 9, 4, 9),
-                child: Row(
+      child: InkWell(
+        key: ValueKey<String>('$sectionKey-header'),
+        onTap: () {
+          unawaited(HapticFeedback.selectionClick());
+          onToggle();
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 4, 9),
+          child: Row(
+            children: <Widget>[
+              KeyIconAvatar(colorValue: colorValue, icon: icon, radius: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    KeyIconAvatar(
-                      colorValue: colorValue,
-                      icon: icon,
-                      radius: 20,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            title,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            count == 1 ? '1 llave' : '$count llaves',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (menu != null) menu!,
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: AnimatedRotation(
-                        turns: collapsed ? 0 : 0.5,
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        child: Icon(
-                          Icons.expand_more,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                    Text(
+                      count == 1
+                          ? s.t('1 llave')
+                          : s.tf('{count} llaves', <String, Object?>{
+                              'count': count,
+                            }),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: collapsed
-                ? const SizedBox(width: double.infinity)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[const Divider(height: 1), child],
+              if (menu != null) menu!,
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: AnimatedRotation(
+                  turns: collapsed ? 0 : 0.5,
+                  duration: motionDuration(context, AppMotion.medium),
+                  curve: AppMotion.standard,
+                  child: Icon(
+                    Icons.expand_more,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      sliver: DecoratedSliver(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: borderColor, width: 1.5),
+        ),
+        sliver: DecoratedSliver(
+          decoration: BoxDecoration(color: cardColor, borderRadius: radius),
+          sliver: SliverMainAxisGroup(
+            slivers: <Widget>[
+              SliverToBoxAdapter(child: header),
+              if (!collapsed) ...<Widget>[
+                const SliverToBoxAdapter(child: Divider(height: 1)),
+                if (keys.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child:
+                          emptyChild ??
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+                            child: SizedBox.shrink(),
+                          ),
+                    ),
+                  )
+                else
+                  SliverList.builder(
+                    itemCount: keys.length,
+                    itemBuilder: (BuildContext context, int index) {
+                      final profile = keys[index];
+                      final profileId = profile.id;
+                      final heroTag = '$sectionKey-key-avatar-$profileId';
+                      Widget tile = _CatalogKeyTile(
+                        profile: profile,
+                        heroTag: heroTag,
+                        onOpen: () => unawaited(onOpen(profile, heroTag)),
+                        onAction: (String action) =>
+                            unawaited(onAction(profile, action)),
+                      );
+                      if (profileId != null && isLeaving(profileId)) {
+                        tile = _CollapseOut(
+                          key: ValueKey<String>(
+                            'catalog-leaving-$sectionKey-$profileId',
+                          ),
+                          onEnd: () => onExitCompleted(profileId),
+                          child: tile,
+                        );
+                      }
+                      return MotionReveal(
+                        key: ValueKey<String>(
+                          'catalog-reveal-$sectionKey-${profile.id ?? index}',
+                        ),
+                        index: index,
+                        child: tile,
+                      );
+                    },
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 4)),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class _KeyList extends StatelessWidget {
-  const _KeyList({
-    required this.keys,
+class _CatalogKeyTile extends StatelessWidget {
+  const _CatalogKeyTile({
+    required this.profile,
+    required this.heroTag,
     required this.onOpen,
     required this.onAction,
   });
 
-  final List<KeyProfile> keys;
-  final Future<void> Function(KeyProfile profile) onOpen;
-  final Future<void> Function(KeyProfile profile, String action) onAction;
+  final KeyProfile profile;
+  final String heroTag;
+  final VoidCallback onOpen;
+  final ValueChanged<String> onAction;
 
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    return Column(
-      children: <Widget>[
-        for (var index = 0; index < keys.length; index++)
-          _StaggeredItem(
-            index: index,
-            child: ListTile(
-              key: ValueKey<String>('catalog-key-${keys[index].id}'),
-              leading: KeyIconAvatar(colorValue: keys[index].colorValue),
-              title: Text(
-                keys[index].keywayCode,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: _subtitle(keys[index], s),
-              onTap: () => unawaited(onOpen(keys[index])),
-              trailing: PopupMenuButton<String>(
-                key: ValueKey<String>('key-menu-${keys[index].id}'),
-                tooltip: s.t('Opciones de la llave'),
-                icon: const Icon(Icons.more_vert),
-                onSelected: (String action) =>
-                    unawaited(onAction(keys[index], action)),
-                itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
-                    value: 'keyrings',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.folder_outlined),
-                      title: Text(s.t('Llaveros…')),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'color',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.palette_outlined),
-                      title: Text(s.t('Color…')),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'rename',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.drive_file_rename_outline),
-                      title: Text(s.t('Renombrar…')),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'delete',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.delete_outline),
-                      title: Text(s.t('Eliminar')),
-                    ),
-                  ),
-                ],
+    return Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        key: ValueKey<String>('catalog-key-${profile.id}'),
+        leading: Hero(
+          tag: heroTag,
+          child: KeyIconAvatar(colorValue: profile.colorValue),
+        ),
+        title: Text(
+          profile.keywayCode,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: _subtitle(profile, s),
+        onTap: onOpen,
+        trailing: PopupMenuButton<String>(
+          key: ValueKey<String>('key-menu-${profile.id}'),
+          tooltip: s.t('Opciones de la llave'),
+          icon: const Icon(Icons.more_vert),
+          onSelected: onAction,
+          itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+            PopupMenuItem<String>(
+              value: 'keyrings',
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(s.t('Llaveros…')),
               ),
             ),
-          ),
-      ],
+            PopupMenuItem<String>(
+              value: 'color',
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.palette_outlined),
+                title: Text(s.t('Color…')),
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'rename',
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: Text(s.t('Renombrar…')),
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'delete',
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.delete_outline),
+                title: Text(s.t('Eliminar')),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1014,72 +1202,75 @@ class _KeyList extends StatelessWidget {
   }
 }
 
-class _StaggeredItem extends StatefulWidget {
-  const _StaggeredItem({required this.index, required this.child});
+/// Collapses a removed row smoothly before the parent drops it from the list.
+class _CollapseOut extends StatefulWidget {
+  const _CollapseOut({super.key, required this.child, required this.onEnd});
 
-  final int index;
   final Widget child;
+  final VoidCallback onEnd;
 
   @override
-  State<_StaggeredItem> createState() => _StaggeredItemState();
+  State<_CollapseOut> createState() => _CollapseOutState();
 }
 
-class _StaggeredItemState extends State<_StaggeredItem>
+class _CollapseOutState extends State<_CollapseOut>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  Timer? _delay;
+  late final CurvedAnimation _size;
+  bool _done = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-    );
+    _controller = AnimationController(vsync: this, duration: AppMotion.medium);
+    _size = CurvedAnimation(parent: _controller, curve: AppMotion.exit);
+    _controller.addStatusListener((AnimationStatus status) {
+      if (status == AnimationStatus.completed) _finish();
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_controller.isAnimating || _controller.isCompleted) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-      _controller.value = 1;
-      return;
+    if (_done) return;
+    if (reduceMotionOf(context)) {
+      _finish();
+    } else if (!_controller.isAnimating && _controller.value == 0) {
+      _controller.forward();
     }
-    final delayMs = (widget.index.clamp(0, 8)) * 28;
-    _delay = Timer(Duration(milliseconds: delayMs), () {
-      if (mounted) _controller.forward();
+  }
+
+  void _finish() {
+    if (_done) return;
+    _done = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onEnd();
     });
   }
 
   @override
   void dispose() {
-    _delay?.cancel();
+    _size.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final curved = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.05),
-          end: Offset.zero,
-        ).animate(curved),
-        child: widget.child,
+    if (reduceMotionOf(context)) return const SizedBox.shrink();
+    return SizeTransition(
+      sizeFactor: _size,
+      alignment: Alignment.topCenter,
+      child: FadeTransition(
+        opacity: _size,
+        child: IgnorePointer(child: widget.child),
       ),
     );
   }
 }
 
 class _EmptyCatalog extends StatelessWidget {
-  const _EmptyCatalog({required this.onAdd});
+  const _EmptyCatalog({super.key, required this.onAdd});
 
   final VoidCallback onAdd;
 
@@ -1135,7 +1326,7 @@ class _EmptyCatalog extends StatelessWidget {
 }
 
 class _ErrorState extends StatelessWidget {
-  const _ErrorState({required this.message, required this.onRetry});
+  const _ErrorState({super.key, required this.message, required this.onRetry});
 
   final String message;
   final VoidCallback onRetry;
@@ -1152,7 +1343,10 @@ class _ErrorState extends StatelessWidget {
             const SizedBox(height: 12),
             Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 16),
-            OutlinedButton(onPressed: onRetry, child: const Text('Reintentar')),
+            OutlinedButton(
+              onPressed: onRetry,
+              child: Text(AppStrings.of(context).t('Reintentar')),
+            ),
           ],
         ),
       ),

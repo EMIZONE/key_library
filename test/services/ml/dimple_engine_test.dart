@@ -363,6 +363,18 @@ void main() {
       diagnostic.width,
       DimpleEngine.faceSize * 2 + DimpleChannelDescriptor.stripWidth * 2,
     );
+
+    // Normal release builds skip the diagnostic overlay while keeping the
+    // thumbnail and descriptor result.
+    final releaseResult = const DimpleEngine(
+      enableDiagnostics: false,
+    ).processJpeg(jpeg);
+    expect(releaseResult.success, isTrue);
+    expect(releaseResult.thumbnailJpeg, isNotNull);
+    expect(releaseResult.diagnosticJpeg, isNull);
+    expect(releaseResult.points.length, result.points.length);
+    expect(releaseResult.rgb, result.rgb);
+    expect(releaseResult.mask, result.mask);
   });
 
   test(

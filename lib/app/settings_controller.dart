@@ -16,6 +16,7 @@ class SettingsController extends ChangeNotifier {
   static const String languageKey = 'language';
   static const String lockEnabledKey = 'lock_enabled';
   static const String biometricEnabledKey = 'biometric_enabled';
+  static const String betaFeaturesKey = 'beta_features_enabled';
 
   final KeyProfileRepository _repository;
 
@@ -25,6 +26,7 @@ class SettingsController extends ChangeNotifier {
   AppLanguagePreference _language = AppLanguagePreference.es;
   bool _lockEnabled = false;
   bool _biometricEnabled = false;
+  bool _betaFeaturesEnabled = false;
   bool _loaded = false;
 
   AppThemePreference get theme => _theme;
@@ -34,6 +36,10 @@ class SettingsController extends ChangeNotifier {
   bool get lockEnabled => _lockEnabled;
 
   bool get biometricEnabled => _biometricEnabled;
+
+  /// Whether experimental features such as dimple keys are exposed in the
+  /// capture UI. Off by default so the beta mode is not so prominent.
+  bool get betaFeaturesEnabled => _betaFeaturesEnabled;
 
   bool get loaded => _loaded;
 
@@ -62,6 +68,7 @@ class SettingsController extends ChangeNotifier {
       );
       _lockEnabled = values[lockEnabledKey] == 'true';
       _biometricEnabled = values[biometricEnabledKey] == 'true';
+      _betaFeaturesEnabled = values[betaFeaturesKey] == 'true';
     } on Object {
       // Keep defaults when settings cannot be read.
     }
@@ -97,6 +104,13 @@ class SettingsController extends ChangeNotifier {
     _biometricEnabled = value;
     notifyListeners();
     await _save(biometricEnabledKey, '$value');
+  }
+
+  Future<void> setBetaFeaturesEnabled(bool value) async {
+    if (_betaFeaturesEnabled == value) return;
+    _betaFeaturesEnabled = value;
+    notifyListeners();
+    await _save(betaFeaturesKey, '$value');
   }
 
   Future<void> _save(String key, String value) async {

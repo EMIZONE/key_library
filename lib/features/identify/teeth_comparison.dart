@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
+import '../../l10n/app_strings.dart';
 import '../../services/diagnostics.dart';
 
 /// A difference at or above this fraction of the largest tooth depth is
@@ -150,14 +151,15 @@ class TeethComparisonChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final guideColor = theme.colorScheme.onSurfaceVariant.withValues(
       alpha: 0.22,
     );
     return Semantics(
       image: true,
-      label:
-          'Comparación del contorno de los dientes. Llave escaneada en azul sólido, '
-          'referencia guardada en naranja discontinuo, mayores diferencias sombreadas en rojo.',
+      label: s.t(
+        'Comparación del contorno de los dientes. Llave escaneada en azul sólido, referencia guardada en naranja discontinuo, mayores diferencias sombreadas en rojo.',
+      ),
       child: SizedBox(
         key: const ValueKey<String>('teeth-comparison-chart'),
         height: height,
@@ -650,19 +652,23 @@ class TeethComparisonLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return Wrap(
       spacing: 14,
       runSpacing: 6,
-      children: const <Widget>[
+      children: <Widget>[
         _LegendItem(
-          label: 'Llave escaneada',
-          marker: _LineMarker(color: _queryColor, dashed: false),
+          label: s.t('Llave escaneada'),
+          marker: const _LineMarker(color: _queryColor, dashed: false),
         ),
         _LegendItem(
-          label: 'Referencia guardada',
-          marker: _LineMarker(color: _referenceColor, dashed: true),
+          label: s.t('Referencia guardada'),
+          marker: const _LineMarker(color: _referenceColor, dashed: true),
         ),
-        _LegendItem(label: 'Mayores diferencias', marker: _BandMarker()),
+        _LegendItem(
+          label: s.t('Mayores diferencias'),
+          marker: const _BandMarker(),
+        ),
       ],
     );
   }
@@ -733,9 +739,10 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     if (_available.isEmpty) {
       return Text(
-        'No hay un perfil de referencia guardado para dibujar esta llave.',
+        s.t('No hay un perfil de referencia guardado para dibujar esta llave.'),
         style: theme.textTheme.bodySmall,
       );
     }
@@ -761,9 +768,14 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
     final labels = selected.alignment.labels;
     final alignmentText = selected.alignment.aligned
         ? labels.isEmpty
-              ? 'La orientación del escaneo coincide con la referencia guardada'
-              : 'Escaneo ajustado a la referencia guardada: ${labels.join(' · ')}'
-        : 'Comparación coseno simple (descriptor antiguo)';
+              ? s.t(
+                  'La orientación del escaneo coincide con la referencia guardada',
+                )
+              : s.tf(
+                  'Escaneo ajustado a la referencia guardada: {labels}',
+                  <String, Object?>{'labels': labels.join(' · ')},
+                )
+        : s.t('Comparación coseno simple (descriptor antiguo)');
     final percent = (selected.similarity.clamp(0.0, 1.0) * 100).round();
     final chart = TeethComparisonChart(
       query: widget.query,
@@ -789,8 +801,12 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
                         'teeth-reference-${_available[i].index}',
                       ),
                       label: Text(
-                        'Ref ${_available[i].index + 1} · '
-                        '${(_available[i].similarity.clamp(0.0, 1.0) * 100).round()}%',
+                        s.tf('Ref {count} · {percent}%', <String, Object?>{
+                          'count': _available[i].index + 1,
+                          'percent':
+                              (_available[i].similarity.clamp(0.0, 1.0) * 100)
+                                  .round(),
+                        }),
                       ),
                       selected: i == _selected,
                       onSelected: (_) => setState(() => _selected = i),
@@ -812,7 +828,10 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
           chart,
         const SizedBox(height: 8),
         Text(
-          'Referencia más cercana: Ref ${selected.index + 1} · $percent%',
+          s.tf(
+            'Referencia más cercana: Ref {count} · {percent}%',
+            <String, Object?>{'count': selected.index + 1, 'percent': percent},
+          ),
           key: const ValueKey<String>('teeth-closest-reference'),
           style: theme.textTheme.labelMedium,
         ),
@@ -835,9 +854,11 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
               size: 18,
             ),
             label: Text(
-              _showOriginalScan
-                  ? 'Alinear escaneo con la referencia guardada'
-                  : 'Ver escaneo en su orientación original',
+              s.t(
+                _showOriginalScan
+                    ? 'Alinear escaneo con la referencia guardada'
+                    : 'Ver escaneo en su orientación original',
+              ),
             ),
           ),
         ),
@@ -845,8 +866,9 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
         const TeethComparisonLegend(),
         const SizedBox(height: 6),
         Text(
-          'Vista ligeramente suavizada · Escala vertical exagerada · '
-          'Solo geometría, no es una foto',
+          s.t(
+            'Vista ligeramente suavizada · Escala vertical exagerada · Solo geometría, no es una foto',
+          ),
           key: const ValueKey<String>('teeth-comparison-note'),
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -860,7 +882,7 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
               key: const ValueKey<String>('enlarge-teeth-comparison'),
               onPressed: widget.onExpand,
               icon: const Icon(Icons.zoom_in, size: 18),
-              label: const Text('Ampliar'),
+              label: Text(s.t('Ampliar')),
             ),
           ),
         ],
@@ -899,7 +921,7 @@ Future<void> showTeethComparisonDialog(
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Cerrar',
+                      tooltip: AppStrings.of(dialogContext).t('Cerrar'),
                       onPressed: () => Navigator.of(dialogContext).pop(),
                       icon: const Icon(Icons.close),
                     ),
@@ -917,7 +939,9 @@ Future<void> showTeethComparisonDialog(
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Pellizca para acercar y arrastra para mover.',
+                  AppStrings.of(
+                    dialogContext,
+                  ).t('Pellizca para acercar y arrastra para mover.'),
                   style: Theme.of(dialogContext).textTheme.labelSmall?.copyWith(
                     color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
                   ),

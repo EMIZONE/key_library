@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
+import '../../app/motion.dart';
 import '../../domain/models/capture_quality.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
@@ -93,10 +94,13 @@ class _EnrollScreenState extends State<EnrollScreen> {
       widget.existingProfile == null &&
       !widget.appendReferences &&
       _controller.sampleCount == 0 &&
-      widget.dependencies.hasDimplePipeline;
+      widget.dependencies.showDimpleFeatures;
 
   void _setKeyType(KeyType type) {
     if (type == _keyType || !_canSwitchType) return;
+    if (type == KeyType.dimple && !widget.dependencies.showDimpleFeatures) {
+      return;
+    }
     final old = _controller;
     setState(() {
       _keyType = type;
@@ -150,8 +154,9 @@ class _EnrollScreenState extends State<EnrollScreen> {
       });
     } on Object {
       if (!mounted) return;
+      final s = AppStrings.of(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo crear el llavero.')),
+        SnackBar(content: Text(s.t('No se pudo crear el llavero.'))),
       );
     }
   }
@@ -198,6 +203,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
         message: 'La pantalla de captura se cerró antes de añadir esta toma.',
       );
     }
+    final s = AppStrings.of(context);
     final before = _controller.sampleCount;
     final added = _controller.addSample(
       capture.embedding,
@@ -229,30 +235,34 @@ class _EnrollScreenState extends State<EnrollScreen> {
         context: context,
         builder: (BuildContext dialogContext) => AlertDialog(
           title: Text(
-            canForce ? '¿Conservar esta toma?' : 'Esta toma no coincide',
+            canForce
+                ? s.t('¿Conservar esta toma?')
+                : s.t('Esta toma no coincide'),
           ),
           content: Text(
             canForce
-                ? 'Esta toma se parece menos que de costumbre a las demás de la misma llave. '
-                      '¿Guardarla igualmente como referencia? Puedes deshacerla antes de guardar.'
-                : 'Esta toma difiere demasiado de las referencias de esta llave, '
-                      'así que no se guardará. Repítela con buena luz y la llave centrada.',
+                ? s.t(
+                    'Esta toma se parece menos que de costumbre a las demás de la misma llave. ¿Guardarla igualmente como referencia? Puedes deshacerla antes de guardar.',
+                  )
+                : s.t(
+                    'Esta toma difiere demasiado de las referencias de esta llave, así que no se guardará. Repítela con buena luz y la llave centrada.',
+                  ),
           ),
           actions: <Widget>[
             if (canForce)
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Repetir'),
+                child: Text(s.t('Repetir')),
               ),
             if (canForce)
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Conservar toma'),
+                child: Text(s.t('Conservar toma')),
               )
             else
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Repetir'),
+                child: Text(s.t('Repetir')),
               ),
           ],
         ),
@@ -289,16 +299,19 @@ class _EnrollScreenState extends State<EnrollScreen> {
       issue = CaptureIssue.inconsistentCaptures;
       shortMessage = 'Espera al guardado';
     } else if (count >= EnrollmentConfig.maximumSamples) {
-      message =
-          'Ya tienes ${EnrollmentConfig.maximumSamples} tomas. Pulsa ✓ para revisar y guardar, o deshaz la última toma.';
+      message = s.tf(
+        'Ya tienes {count} tomas. Pulsa ✓ para revisar y guardar, o deshaz la última toma.',
+        <String, Object?>{'count': EnrollmentConfig.maximumSamples},
+      );
       issue = CaptureIssue.inconsistentCaptures;
       shortMessage = 'Cinco tomas listas · Pulsa ✓ para guardar';
     } else if (_controller.message != null) {
-      message = _controller.message!;
+      message = s.localizeMessage(_controller.message!);
     } else {
       issue = CaptureIssue.degenerateEmbedding;
-      message =
-          'No se pudo añadir esta toma porque el descriptor tuvo un tamaño inesperado. Repite la foto.';
+      message = s.t(
+        'No se pudo añadir esta toma porque el descriptor tuvo un tamaño inesperado. Repite la foto.',
+      );
     }
     return CaptureRejected(
       issue: issue,
@@ -320,31 +333,36 @@ class _EnrollScreenState extends State<EnrollScreen> {
   }
 
   Future<void> _clearAll() async {
+    final s = AppStrings.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
           title: Text(
             widget.appendReferences
-                ? '¿Descartar las tomas nuevas?'
-                : '¿Borrar las tomas de referencia?',
+                ? s.t('¿Descartar las tomas nuevas?')
+                : s.t('¿Borrar las tomas de referencia?'),
           ),
           content: Text(
             widget.appendReferences
-                ? 'Solo se descartan las tomas capturadas en esta sesión. Las referencias ya guardadas de esta llave se conservan.'
-                : 'Se eliminan las tomas capturadas en esta sesión para empezar de nuevo. Las llaves guardadas del catálogo no cambian.',
+                ? s.t(
+                    'Solo se descartan las tomas capturadas en esta sesión. Las referencias ya guardadas de esta llave se conservan.',
+                  )
+                : s.t(
+                    'Se eliminan las tomas capturadas en esta sesión para empezar de nuevo. Las llaves guardadas del catálogo no cambian.',
+                  ),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
+              child: Text(s.t('Cancelar')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: Text(
                 widget.appendReferences
-                    ? 'Descartar tomas nuevas'
-                    : 'Borrar tomas',
+                    ? s.t('Descartar tomas nuevas')
+                    : s.t('Borrar tomas'),
               ),
             ),
           ],
@@ -390,9 +408,13 @@ class _EnrollScreenState extends State<EnrollScreen> {
                 return KeyCaptureView(
                   key: ValueKey<String>('enroll-capture-${_keyType.name}'),
                   header: widget.appendReferences
-                      ? 'Añadir referencia a ${widget.existingProfile!.keywayCode}'
+                      ? s.tf('Añadir referencia a {name}', <String, Object?>{
+                          'name': widget.existingProfile!.keywayCode,
+                        })
                       : isExisting
-                      ? 'Volver a enrolar ${widget.existingProfile!.keywayCode}'
+                      ? s.tf('Volver a enrolar {name}', <String, Object?>{
+                          'name': widget.existingProfile!.keywayCode,
+                        })
                       : s.t(
                           dimple
                               ? 'Capturar llave de puntos'
@@ -433,28 +455,61 @@ class _EnrollScreenState extends State<EnrollScreen> {
           ),
           if (_showDetails)
             Positioned.fill(
-              child: EnrollmentDetailsView(
-                controller: _controller,
-                keyway: _keyway,
-                manufacturer: _manufacturer,
-                notes: _notes,
-                isExisting: isExisting,
-                appendReferences: widget.appendReferences,
-                keyrings: _keyrings,
-                selectedKeyringIds: _selectedKeyringIds,
-                colorValue: _colorValue,
-                onKeyringsChanged: (Set<int> next) =>
-                    setState(() => _selectedKeyringIds = next),
-                onColorChanged: (int? value) =>
-                    setState(() => _colorValue = value),
-                onCreateKeyring: _createKeyringInline,
-                onBackToCamera: () => setState(() => _showDetails = false),
-                onSave: () => unawaited(_save()),
-                onClearAll: () => unawaited(_clearAll()),
+              child: _DetailsReveal(
+                child: EnrollmentDetailsView(
+                  controller: _controller,
+                  keyway: _keyway,
+                  manufacturer: _manufacturer,
+                  notes: _notes,
+                  isExisting: isExisting,
+                  appendReferences: widget.appendReferences,
+                  keyrings: _keyrings,
+                  selectedKeyringIds: _selectedKeyringIds,
+                  colorValue: _colorValue,
+                  onKeyringsChanged: (Set<int> next) =>
+                      setState(() => _selectedKeyringIds = next),
+                  onColorChanged: (int? value) =>
+                      setState(() => _colorValue = value),
+                  onCreateKeyring: _createKeyringInline,
+                  onBackToCamera: () => setState(() => _showDetails = false),
+                  onSave: () => unawaited(_save()),
+                  onClearAll: () => unawaited(_clearAll()),
+                ),
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Slides and fades the metadata stage in over the paused camera.
+class _DetailsReveal extends StatelessWidget {
+  const _DetailsReveal({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = motionDuration(context, AppMotion.slow);
+    if (duration == Duration.zero) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: duration,
+      curve: AppMotion.standard,
+      builder: (BuildContext context, double value, Widget? child) {
+        return FadeTransition(
+          opacity: AlwaysStoppedAnimation<double>(value),
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.06, 0),
+              end: Offset.zero,
+            ).animate(AlwaysStoppedAnimation<double>(value)),
+            child: child,
+          ),
+        );
+      },
+      child: child,
     );
   }
 }
@@ -476,7 +531,8 @@ class _EnrollTypeSelector extends StatelessWidget {
           key: ValueKey<String>(key),
           onTap: () => onChanged(type),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
+            duration: motionDuration(context, AppMotion.fast),
+            curve: AppMotion.standard,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
               color: active ? Colors.white : Colors.black.withAlpha(130),

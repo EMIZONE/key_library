@@ -92,7 +92,10 @@ class _Harness {
   ImportBytesCallback? importBytes;
   int dataChanged = 0;
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    AppDependencies? dependencies,
+  }) async {
     await settings.load();
     await tester.pumpWidget(
       ListenableBuilder(
@@ -107,7 +110,7 @@ class _Harness {
             GlobalCupertinoLocalizations.delegate,
           ],
           home: SettingsScreen(
-            dependencies: dependencies,
+            dependencies: dependencies ?? this.dependencies,
             settings: settings,
             lockService: lockService,
             exportBytes: exportBytes,
@@ -119,6 +122,57 @@ class _Harness {
     );
     await tester.pumpAndSettle();
   }
+}
+
+AppDependencies _withDimplePipeline(_Harness h) {
+  final scorer = FakeVectorScorer();
+  return AppDependencies(
+    repository: h.repository,
+    preprocessor: FakeImagePreprocessor(
+      PreprocessSuccess(testProcessedImage()),
+    ),
+    extractor: FakeEmbeddingExtractor(dimensions: PipelineContract.dimensions),
+    scorer: scorer,
+    identifyKey: IdentifyKey(
+      repository: h.repository,
+      scorer: scorer,
+      policy: const MatchDecisionPolicy(),
+      pipelineId: PipelineContract.pipelineId,
+      dimensions: PipelineContract.dimensions,
+    ),
+    enrollKey: EnrollKey(
+      repository: h.repository,
+      policy: const EnrollmentPolicy(),
+      pipelineId: PipelineContract.pipelineId,
+      dimensions: PipelineContract.dimensions,
+    ),
+    scanHistoryRepository: h.history,
+    createCamera: () => FakeCameraCapture(),
+    dispose: () async {},
+    settings: h.settings,
+    lockService: h.lockService,
+    dimplePreprocessor: FakeImagePreprocessor(
+      PreprocessSuccess(testProcessedImage()),
+    ),
+    dimpleExtractor: FakeEmbeddingExtractor(
+      dimensions: PipelineContract.dimpleDimensions,
+    ),
+    dimpleIdentifyKey: IdentifyKey(
+      repository: h.repository,
+      scorer: scorer,
+      policy: const MatchDecisionPolicy(thresholds: MatchThresholds.dimple),
+      pipelineId: PipelineContract.dimplePipelineId,
+      dimensions: PipelineContract.dimpleDimensions,
+    ),
+    dimpleEnrollKey: EnrollKey(
+      repository: h.repository,
+      policy: const EnrollmentPolicy(
+        thresholds: EnrollmentThresholds(minPairwiseSimilarity: 0.45),
+      ),
+      pipelineId: PipelineContract.dimplePipelineId,
+      dimensions: PipelineContract.dimpleDimensions,
+    ),
+  );
 }
 
 List<double> _unit() => <double>[
@@ -273,6 +327,29 @@ void main() {
     expect(h.history.entries, isEmpty);
     expect(h.dataChanged, 1);
     expect(h.settings.theme, AppThemePreference.dark);
+  });
+
+  testWidgets('beta features toggle is off by default and persists', (
+    tester,
+  ) async {
+    final h = _Harness();
+    final dependencies = _withDimplePipeline(h);
+    await h.pump(tester, dependencies: dependencies);
+    final switchFinder = find.byKey(
+      const ValueKey<String>('settings-beta-switch'),
+    );
+    await _scrollTo(tester, switchFinder);
+    expect(h.settings.betaFeaturesEnabled, isFalse);
+    expect(dependencies.showDimpleFeatures, isFalse);
+
+    await tester.tap(switchFinder);
+    await tester.pumpAndSettle();
+    expect(h.settings.betaFeaturesEnabled, isTrue);
+    expect(dependencies.showDimpleFeatures, isTrue);
+    expect(
+      h.repository.appSettings[SettingsController.betaFeaturesKey],
+      'true',
+    );
   });
 
   testWidgets('language switches the settings screen to English', (

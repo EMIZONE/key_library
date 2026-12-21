@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
+import '../../app/app_page_route.dart';
+import '../../app/motion.dart';
 import '../../domain/models/capture_quality.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
@@ -55,7 +57,7 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
 
   void _setKeyType(KeyType type) {
     if (type == _keyType) return;
-    if (type == KeyType.dimple && !widget.dependencies.hasDimplePipeline) {
+    if (type == KeyType.dimple && !widget.dependencies.showDimpleFeatures) {
       return;
     }
     final old = _identifyController;
@@ -75,19 +77,23 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
   }
 
   Future<CaptureDisposition> _handleCaptured(CapturedKeyResult capture) async {
+    final s = AppStrings.of(context);
     final result = await _identifyController.identify(capture.embedding);
     if (!mounted) {
-      return const CaptureRejected(
+      return CaptureRejected(
         issue: CaptureIssue.frameNotReady,
-        message: 'La pantalla de captura se cerró antes de comparar la llave.',
+        message: s.t(
+          'La pantalla de captura se cerró antes de comparar la llave.',
+        ),
       );
     }
     if (result == null) {
       return CaptureRejected(
         issue: CaptureIssue.degenerateEmbedding,
-        message:
-            _identifyController.error ??
-            'No se pudo comparar esta llave con el catálogo local. Inténtalo de nuevo.',
+        message: s.localizeMessage(
+          _identifyController.error ??
+              'No se pudo comparar esta llave con el catálogo local. Inténtalo de nuevo.',
+        ),
       );
     }
     await _saveScanHistory(result, capture);
@@ -99,6 +105,7 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
+        sheetAnimationStyle: kAppSheetAnimationStyle,
         builder: (BuildContext sheetContext) {
           return MatchResultsSheet(
             result: result,
@@ -196,7 +203,7 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
     final lockService = widget.dependencies.lockService;
     if (settings == null || lockService == null) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (BuildContext context) => SettingsScreen(
           dependencies: widget.dependencies,
           settings: settings,
@@ -205,6 +212,12 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
         ),
       ),
     );
+    if (!mounted) return;
+    if (_keyType == KeyType.dimple && !widget.dependencies.showDimpleFeatures) {
+      _setKeyType(KeyType.teeth);
+    } else {
+      setState(() {});
+    }
   }
 
   @override
@@ -230,7 +243,7 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
       active: !_resultOpen,
       onOpenCatalog: widget.onOpenCatalog,
       onOpenSettings: hasSettings ? _openSettings : null,
-      headerAccessory: widget.dependencies.hasDimplePipeline
+      headerAccessory: widget.dependencies.showDimpleFeatures
           ? _KeyTypeSelector(selected: _keyType, onChanged: _setKeyType)
           : null,
     );
@@ -254,7 +267,8 @@ class _KeyTypeSelector extends StatelessWidget {
           key: ValueKey<String>(key),
           onTap: () => onChanged(type),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
+            duration: motionDuration(context, AppMotion.fast),
+            curve: AppMotion.standard,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
               color: active ? Colors.white : Colors.black.withAlpha(130),

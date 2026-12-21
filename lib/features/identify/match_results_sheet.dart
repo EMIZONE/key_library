@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/motion.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
@@ -49,13 +50,18 @@ class MatchResultsSheet extends StatelessWidget {
             if (result.candidates.isNotEmpty) ...<Widget>[
               const SizedBox(height: 16),
               for (var i = 0; i < result.candidates.length; i++)
-                _CandidateCard(
-                  candidate: result.candidates[i],
-                  rank: i + 1,
-                  queryProfile: queryProfile,
-                  keyrings:
-                      keyringsByProfile[result.candidates[i].profile.id] ??
-                      const <Keyring>[],
+                MotionReveal(
+                  key: ValueKey<String>('match-reveal-$i'),
+                  index: i,
+                  duration: AppMotion.slow,
+                  child: _CandidateCard(
+                    candidate: result.candidates[i],
+                    rank: i + 1,
+                    queryProfile: queryProfile,
+                    keyrings:
+                        keyringsByProfile[result.candidates[i].profile.id] ??
+                        const <Keyring>[],
+                  ),
                 ),
             ],
             const SizedBox(height: 16),
@@ -283,11 +289,11 @@ class _CandidateCardState extends State<_CandidateCard> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: <Widget>[
-                    Text(
-                      '$percent%',
+                    _AnimatedPercent(
                       key: ValueKey<String>(
                         'match-percentage-${profile.id ?? rank}',
                       ),
+                      percent: percent,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         fontFeatures: const <FontFeature>[
@@ -318,21 +324,119 @@ class _CandidateCardState extends State<_CandidateCard> {
                   ),
                 ),
               ),
-              if (showComparison) ...<Widget>[
-                TeethComparisonDetails(
-                  key: ValueKey<String>(
-                    'teeth-comparison-${profile.id ?? rank}',
-                  ),
-                  query: widget.queryProfile!,
-                  evidence: candidate.evidence!,
-                  onExpand: _openExpanded,
-                ),
-                const SizedBox(height: 6),
-              ],
+              AnimatedSwitcher(
+                duration: motionDuration(context, AppMotion.medium),
+                switchInCurve: AppMotion.standard,
+                switchOutCurve: AppMotion.exit,
+                transitionBuilder: (Widget child, Animation<double> animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, -0.015),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: showComparison
+                    ? Column(
+                        key: ValueKey<String>(
+                          'teeth-comparison-panel-${profile.id ?? rank}',
+                        ),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          TeethComparisonDetails(
+                            key: ValueKey<String>(
+                              'teeth-comparison-${profile.id ?? rank}',
+                            ),
+                            query: widget.queryProfile!,
+                            evidence: candidate.evidence!,
+                            onExpand: _openExpanded,
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                      )
+                    : const SizedBox(
+                        key: ValueKey<String>('teeth-comparison-closed'),
+                        width: double.infinity,
+                      ),
+              ),
             ],
           ],
         ),
       ),
     );
+  }
+}
+
+/// Counts a similarity percentage up to its final value once, after the
+/// first frame. The first frame already renders the final value so tests and
+/// reduced-motion builds show the target immediately.
+class _AnimatedPercent extends StatefulWidget {
+  const _AnimatedPercent({super.key, required this.percent, this.style});
+
+  final int percent;
+  final TextStyle? style;
+
+  @override
+  State<_AnimatedPercent> createState() => _AnimatedPercentState();
+}
+
+class _AnimatedPercentState extends State<_AnimatedPercent>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late int _shown;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = widget.percent;
+    _controller = AnimationController(vsync: this, duration: AppMotion.countUp)
+      ..addListener(_onTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (reduceMotionOf(context)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _shown = 0);
+      _controller.forward();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedPercent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.percent != widget.percent && !_controller.isAnimating) {
+      _shown = widget.percent;
+    }
+  }
+
+  void _onTick() {
+    final value =
+        (widget.percent * AppMotion.standard.transform(_controller.value))
+            .round();
+    if (value != _shown && mounted) {
+      setState(() => _shown = value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onTick);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text('$_shown%', style: widget.style);
   }
 }

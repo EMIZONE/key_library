@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/keyring.dart';
+import '../../l10n/app_strings.dart';
 import '../../services/matching/enrollment_policy.dart';
 import 'enroll_controller.dart';
 import 'key_organization.dart';
@@ -47,21 +48,22 @@ class EnrollmentDetailsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     return Material(
       color: theme.colorScheme.surface,
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            tooltip: 'Volver a la cámara',
+            tooltip: s.t('Volver a la cámara'),
             icon: const Icon(Icons.arrow_back),
             onPressed: controller.isSaving ? null : onBackToCamera,
           ),
           title: Text(
             appendReferences
-                ? 'Añadir referencia'
+                ? s.t('Añadir referencia')
                 : isExisting
-                ? 'Volver a enrolar llave'
-                : 'Guardar llave',
+                ? s.t('Volver a enrolar llave')
+                : s.t('Guardar llave'),
           ),
         ),
         bottomNavigationBar: ListenableBuilder(
@@ -83,10 +85,10 @@ class EnrollmentDetailsView extends StatelessWidget {
                       : const Icon(Icons.save_outlined),
                   label: Text(
                     appendReferences
-                        ? 'Guardar referencia añadida'
+                        ? s.t('Guardar referencia añadida')
                         : isExisting
-                        ? 'Guardar cambios de la llave'
-                        : 'Guardar llave',
+                        ? s.t('Guardar cambios de la llave')
+                        : s.t('Guardar llave'),
                   ),
                 ),
               ),
@@ -123,14 +125,22 @@ class EnrollmentDetailsView extends StatelessWidget {
                           children: <Widget>[
                             Text(
                               count == 1
-                                  ? '1 captura lista'
-                                  : '$count capturas listas',
+                                  ? s.t('1 captura lista')
+                                  : s.tf(
+                                      '{count} capturas listas',
+                                      <String, Object?>{'count': count},
+                                    ),
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             Text(
-                              'Puedes guardar con ${EnrollmentConfig.minimumSamples} o más. También sirven tomas giradas o con la llave al revés.',
+                              s.tf(
+                                'Puedes guardar con {count} o más. También sirven tomas giradas o con la llave al revés.',
+                                <String, Object?>{
+                                  'count': EnrollmentConfig.minimumSamples,
+                                },
+                              ),
                               style: theme.textTheme.bodySmall,
                             ),
                           ],
@@ -143,9 +153,9 @@ class EnrollmentDetailsView extends StatelessWidget {
                     controller: keyway,
                     enabled: !saving,
                     textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: 'Código de la llave (obligatorio)',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: s.t('Código de la llave (obligatorio)'),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -153,9 +163,9 @@ class EnrollmentDetailsView extends StatelessWidget {
                     controller: manufacturer,
                     enabled: !saving,
                     textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: 'Fabricante (opcional)',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: s.t('Fabricante (opcional)'),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -163,15 +173,15 @@ class EnrollmentDetailsView extends StatelessWidget {
                     controller: notes,
                     enabled: !saving,
                     maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Notas (opcional)',
+                    decoration: InputDecoration(
+                      labelText: s.t('Notas (opcional)'),
                       alignLabelWithHint: true,
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Color del icono (opcional)',
+                    s.t('Color del icono (opcional)'),
                     style: theme.textTheme.labelLarge,
                   ),
                   const SizedBox(height: 6),
@@ -182,8 +192,8 @@ class EnrollmentDetailsView extends StatelessWidget {
                       Expanded(
                         child: Text(
                           colorValue == null
-                              ? 'Sin color personalizado'
-                              : 'Color personalizado',
+                              ? s.t('Sin color personalizado')
+                              : s.t('Color personalizado'),
                           style: theme.textTheme.bodyMedium,
                         ),
                       ),
@@ -194,20 +204,20 @@ class EnrollmentDetailsView extends StatelessWidget {
                             : () async {
                                 final selection = await showKeyColorPicker(
                                   context,
-                                  title: 'Color de la llave',
+                                  title: s.t('Color de la llave'),
                                   selectedValue: colorValue,
                                 );
                                 if (selection != null) {
                                   onColorChanged(selection.colorValue);
                                 }
                               },
-                        child: const Text('Elegir color'),
+                        child: Text(s.t('Elegir color')),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Llaveros (opcional)',
+                    s.t('Llaveros (opcional)'),
                     style: theme.textTheme.labelLarge,
                   ),
                   const SizedBox(height: 6),
@@ -215,7 +225,9 @@ class EnrollmentDetailsView extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        'Aún no hay llaveros. Puedes crear uno para agrupar esta llave.',
+                        s.t(
+                          'Aún no hay llaveros. Puedes crear uno para agrupar esta llave.',
+                        ),
                         style: theme.textTheme.bodySmall,
                       ),
                     )
@@ -259,7 +271,7 @@ class EnrollmentDetailsView extends StatelessWidget {
                       key: const ValueKey<String>('enroll-new-keyring'),
                       onPressed: saving ? null : () => onCreateKeyring(),
                       icon: const Icon(Icons.add),
-                      label: const Text('Nuevo llavero'),
+                      label: Text(s.t('Nuevo llavero')),
                     ),
                   ),
                   if (controller.message != null) ...<Widget>[
@@ -271,7 +283,7 @@ class EnrollmentDetailsView extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        controller.message!,
+                        s.localizeMessage(controller.message!),
                         key: const ValueKey<String>('enrollment-message'),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onErrorContainer,
@@ -287,8 +299,13 @@ class EnrollmentDetailsView extends StatelessWidget {
                     icon: const Icon(Icons.add_a_photo_outlined),
                     label: Text(
                       controller.canCaptureMore
-                          ? 'Añadir otra toma'
-                          : 'Máximo de ${EnrollmentConfig.maximumSamples} tomas alcanzado',
+                          ? s.t('Añadir otra toma')
+                          : s.tf(
+                              'Máximo de {count} tomas alcanzado',
+                              <String, Object?>{
+                                'count': EnrollmentConfig.maximumSamples,
+                              },
+                            ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -296,8 +313,8 @@ class EnrollmentDetailsView extends StatelessWidget {
                     onPressed: saving ? null : onClearAll,
                     child: Text(
                       appendReferences
-                          ? 'Descartar tomas nuevas'
-                          : 'Borrar tomas y empezar de nuevo',
+                          ? s.t('Descartar tomas nuevas')
+                          : s.t('Borrar tomas y empezar de nuevo'),
                     ),
                   ),
                   const SizedBox(height: 14),

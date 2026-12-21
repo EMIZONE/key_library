@@ -53,6 +53,12 @@ class AppDependencies {
       dimpleIdentifyKey != null &&
       dimpleEnrollKey != null;
 
+  bool get betaFeaturesEnabled => settings?.betaFeaturesEnabled ?? false;
+
+  /// Dimple keys are experimental and stay hidden from the capture UI until
+  /// the user enables beta features in Settings.
+  bool get showDimpleFeatures => hasDimplePipeline && betaFeaturesEnabled;
+
   String get pipelineId => PipelineContract.pipelineId;
 
   int get dimensions => PipelineContract.dimensions;

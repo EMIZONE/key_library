@@ -4,6 +4,7 @@ import '../features/catalog/catalog_screen.dart';
 import '../features/identify/identify_screen.dart';
 import '../l10n/app_strings.dart';
 import 'app_dependencies.dart';
+import 'motion.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.dependencies});
@@ -30,18 +31,13 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 300);
+    final duration = motionDuration(context, AppMotion.page);
     return Scaffold(
       body: AnimatedSwitcher(
         duration: duration,
-        reverseDuration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 280),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
+        reverseDuration: motionDuration(context, AppMotion.pageReverse),
+        switchInCurve: AppMotion.standard,
+        switchOutCurve: AppMotion.exit,
         transitionBuilder: (Widget child, Animation<double> animation) {
           // Catalog enters from the right (and leaves to the right when going
           // back); Identify mirrors the movement from the left.

@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_page_route.dart';
+import '../../app/motion.dart';
 import '../../domain/models/reference_library_item.dart';
 import '../../domain/models/teeth_profile.dart';
+import '../../l10n/app_strings.dart';
 import '../identify/teeth_comparison.dart';
 
 /// Grid of saved reference photos shown on a key profile.
@@ -10,14 +13,20 @@ class ReferenceLibraryCard extends StatelessWidget {
     super.key,
     required this.items,
     required this.referenceCount,
+    this.heroTagPrefix,
   });
 
   final List<ReferenceLibraryItem> items;
   final int referenceCount;
 
+  /// When set, each saved photo is wrapped in a Hero tagged
+  /// `<prefix>-<sampleIndex>` so it can fly into the photo viewer.
+  final String? heroTagPrefix;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final byIndex = <int, ReferenceLibraryItem>{
       for (final item in items) item.sampleIndex: item,
     };
@@ -37,7 +46,7 @@ class ReferenceLibraryCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Biblioteca de referencias',
+                  s.t('Biblioteca de referencias'),
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -47,11 +56,16 @@ class ReferenceLibraryCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               withPhotos == 0
-                  ? 'Todavía no hay fotos guardadas para estas referencias antiguas. '
-                        'Vuelve a enrolar o añade una referencia para guardar fotos.'
-                  : '$withPhotos de $referenceCount fotos de referencia guardadas '
-                        'de forma privada en este dispositivo para esta llave. Toca una para '
-                        'revisar la foto y su perfil de dientes.',
+                  ? s.t(
+                      'Todavía no hay fotos guardadas para estas referencias antiguas. Vuelve a enrolar o añade una referencia para guardar fotos.',
+                    )
+                  : s.tf(
+                      '{withPhotos} de {referenceCount} fotos de referencia guardadas de forma privada en este dispositivo para esta llave. Toca una para revisar la foto y su perfil de dientes.',
+                      <String, Object?>{
+                        'withPhotos': withPhotos,
+                        'referenceCount': referenceCount,
+                      },
+                    ),
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -60,7 +74,11 @@ class ReferenceLibraryCard extends StatelessWidget {
               runSpacing: 10,
               children: <Widget>[
                 for (var index = 0; index < referenceCount; index++)
-                  _ReferenceTile(item: byIndex[index], sampleIndex: index),
+                  _ReferenceTile(
+                    item: byIndex[index],
+                    sampleIndex: index,
+                    heroTagPrefix: heroTagPrefix,
+                  ),
               ],
             ),
           ],
@@ -71,28 +89,58 @@ class ReferenceLibraryCard extends StatelessWidget {
 }
 
 class _ReferenceTile extends StatelessWidget {
-  const _ReferenceTile({required this.item, required this.sampleIndex});
+  const _ReferenceTile({
+    required this.item,
+    required this.sampleIndex,
+    this.heroTagPrefix,
+  });
 
   final ReferenceLibraryItem? item;
   final int sampleIndex;
+  final String? heroTagPrefix;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final current = item;
     final hasPhoto = current?.hasPhoto == true;
+    final prefix = heroTagPrefix;
+    final heroTag = hasPhoto && prefix != null ? '$prefix-$sampleIndex' : null;
+    final cacheSize = (94 * MediaQuery.devicePixelRatioOf(context)).round();
+    Widget thumbnail = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: hasPhoto
+          ? Image.memory(
+              current!.thumbnailJpeg!,
+              width: 94,
+              height: 94,
+              cacheWidth: cacheSize,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => _PhotoPlaceholder(),
+            )
+          : _PhotoPlaceholder(),
+    );
+    if (heroTag != null) {
+      thumbnail = Hero(tag: heroTag, child: thumbnail);
+    }
     return Semantics(
       button: true,
-      label: 'Referencia ${sampleIndex + 1}',
+      label: s.tf('Referencia {count}', <String, Object?>{
+        'count': sampleIndex + 1,
+      }),
       child: InkWell(
         key: ValueKey<String>('reference-photo-$sampleIndex'),
         borderRadius: BorderRadius.circular(10),
         onTap: current == null
             ? null
             : () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (BuildContext context) =>
-                      ReferencePhotoViewerScreen(item: current),
+                AppPageRoute<void>(
+                  builder: (BuildContext context) => ReferencePhotoViewerScreen(
+                    item: current,
+                    heroTag: heroTag,
+                  ),
                 ),
               ),
         child: SizedBox(
@@ -100,22 +148,12 @@ class _ReferenceTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: hasPhoto
-                    ? Image.memory(
-                        current!.thumbnailJpeg!,
-                        width: 94,
-                        height: 94,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, _, _) => _PhotoPlaceholder(),
-                      )
-                    : _PhotoPlaceholder(),
-              ),
+              thumbnail,
               const SizedBox(height: 4),
               Text(
-                'Ref ${sampleIndex + 1}',
+                s.tf('Ref {count}', <String, Object?>{
+                  'count': sampleIndex + 1,
+                }),
                 style: theme.textTheme.labelMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
@@ -145,7 +183,10 @@ class _PhotoPlaceholder extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 4),
-            Text('Sin foto', style: theme.textTheme.labelSmall),
+            Text(
+              AppStrings.of(context).t('Sin foto'),
+              style: theme.textTheme.labelSmall,
+            ),
           ],
         ),
       ),
@@ -156,9 +197,14 @@ class _PhotoPlaceholder extends StatelessWidget {
 /// Full-screen review of one reference: photo, derived teeth profile, and the
 /// optional debug detection overlay.
 class ReferencePhotoViewerScreen extends StatefulWidget {
-  const ReferencePhotoViewerScreen({super.key, required this.item});
+  const ReferencePhotoViewerScreen({
+    super.key,
+    required this.item,
+    this.heroTag,
+  });
 
   final ReferenceLibraryItem item;
+  final String? heroTag;
 
   @override
   State<ReferencePhotoViewerScreen> createState() =>
@@ -179,31 +225,38 @@ class _ReferencePhotoViewerScreenState
   Widget build(BuildContext context) {
     final item = widget.item;
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final hasPhoto = item.hasPhoto;
     final hasDiagnostic = item.diagnosticJpeg != null;
     final tabs = <Widget>[
       ChoiceChip(
         key: const ValueKey<String>('reference-tab-photo'),
-        label: const Text('Foto'),
+        label: Text(s.t('Foto')),
         selected: _tab == 0,
         onSelected: hasPhoto ? (_) => setState(() => _tab = 0) : null,
       ),
       ChoiceChip(
         key: const ValueKey<String>('reference-tab-profile'),
-        label: const Text('Perfil de dientes'),
+        label: Text(s.t('Perfil de dientes')),
         selected: _tab == 1,
         onSelected: (_) => setState(() => _tab = 1),
       ),
       if (hasDiagnostic)
         ChoiceChip(
           key: const ValueKey<String>('reference-tab-detection'),
-          label: const Text('Detección'),
+          label: Text(s.t('Detección')),
           selected: _tab == 2,
           onSelected: (_) => setState(() => _tab = 2),
         ),
     ];
     return Scaffold(
-      appBar: AppBar(title: Text('Referencia ${item.sampleIndex + 1}')),
+      appBar: AppBar(
+        title: Text(
+          s.tf('Referencia {count}', <String, Object?>{
+            'count': item.sampleIndex + 1,
+          }),
+        ),
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -211,18 +264,31 @@ class _ReferencePhotoViewerScreenState
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Wrap(spacing: 8, runSpacing: 6, children: tabs),
           ),
-          Expanded(child: _buildContent(context, item)),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: motionDuration(context, AppMotion.fast),
+              switchInCurve: AppMotion.standard,
+              switchOutCurve: AppMotion.exit,
+              child: KeyedSubtree(
+                key: ValueKey<int>(_tab),
+                child: _buildContent(context, item),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             child: Text(
               _tab == 1
-                  ? 'Geometría derivada del descriptor de referencia guardado. '
-                        'Línea tenue = puntos originales · Línea sólida = vista '
-                        'suavizada. La comparación usa el perfil original.'
+                  ? s.t(
+                      'Geometría derivada del descriptor de referencia guardado. Línea tenue = puntos originales · Línea sólida = vista suavizada. La comparación usa el perfil original.',
+                    )
                   : _tab == 2
-                  ? 'Overlay de detección para esta toma de referencia exacta.'
-                  : 'Foto en color de baja resolución guardada de forma privada '
-                        'para esta referencia.',
+                  ? s.t(
+                      'Overlay de detección para esta toma de referencia exacta.',
+                    )
+                  : s.t(
+                      'Foto en color de baja resolución guardada de forma privada para esta referencia.',
+                    ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -236,23 +302,24 @@ class _ReferencePhotoViewerScreenState
   Widget _buildContent(BuildContext context, ReferenceLibraryItem item) {
     if (_tab == 0) {
       if (!item.hasPhoto) return const SizedBox.shrink();
+      Widget photo = Image.memory(
+        item.thumbnailJpeg!,
+        key: const ValueKey<String>('reference-photo-image'),
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) =>
+            const Icon(Icons.broken_image_outlined, color: Colors.white70),
+      );
+      final heroTag = widget.heroTag;
+      if (heroTag != null) {
+        photo = Hero(tag: heroTag, child: photo);
+      }
       return ColoredBox(
         color: Colors.black,
         child: InteractiveViewer(
           minScale: 1.0,
           maxScale: 5.0,
-          child: Center(
-            child: Image.memory(
-              item.thumbnailJpeg!,
-              key: const ValueKey<String>('reference-photo-image'),
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => const Icon(
-                Icons.broken_image_outlined,
-                color: Colors.white70,
-              ),
-            ),
-          ),
+          child: Center(child: photo),
         ),
       );
     }
@@ -288,7 +355,9 @@ class _ReferencePhotoViewerScreenState
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            'No se puede dibujar este descriptor de referencia.',
+            AppStrings.of(
+              context,
+            ).t('No se puede dibujar este descriptor de referencia.'),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyMedium,
           ),

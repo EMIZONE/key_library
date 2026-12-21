@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/camera/capture_geometry.dart';
@@ -19,60 +17,54 @@ class KeyGuidePainter extends CustomPainter {
     final rect =
         guideRect ??
         CaptureGeometry.guideRectFor(Size(size.width, size.height));
-    final radius = Radius.circular(math.min(rect.width, rect.height) * 0.11);
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter;
     final fill = Paint()
       ..color = color.withAlpha(16)
       ..style = PaintingStyle.fill;
-    final frame = RRect.fromRectAndRadius(rect, radius);
-    canvas.drawRRect(frame, fill);
-    canvas.drawRRect(frame, stroke);
+    canvas.drawRect(rect, fill);
+    canvas.drawRect(rect, stroke);
 
-    // Short corner accents make the usable area clear without indicating a
-    // required blade orientation.
+    // Short square corner accents make the usable area clear without
+    // indicating a required blade orientation.
     final accent = Paint()
       ..color = color.withAlpha(235)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4.0
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter;
     final length = rect.shortestSide * 0.09;
-    final r = radius.x;
     final corners = <(Offset, Offset, Offset)>[
       (
-        Offset(rect.left, rect.top + r + length),
-        Offset(rect.left, rect.top + r),
-        Offset(rect.left + r + length, rect.top),
+        Offset(rect.left, rect.top + length),
+        Offset(rect.left, rect.top),
+        Offset(rect.left + length, rect.top),
       ),
       (
-        Offset(rect.right - r - length, rect.top),
-        Offset(rect.right - r, rect.top),
-        Offset(rect.right, rect.top + r + length),
+        Offset(rect.right - length, rect.top),
+        Offset(rect.right, rect.top),
+        Offset(rect.right, rect.top + length),
       ),
       (
-        Offset(rect.left, rect.bottom - r - length),
-        Offset(rect.left, rect.bottom - r),
-        Offset(rect.left + r + length, rect.bottom),
+        Offset(rect.left, rect.bottom - length),
+        Offset(rect.left, rect.bottom),
+        Offset(rect.left + length, rect.bottom),
       ),
       (
-        Offset(rect.right - r - length, rect.bottom),
-        Offset(rect.right - r, rect.bottom),
-        Offset(rect.right, rect.bottom - r - length),
+        Offset(rect.right - length, rect.bottom),
+        Offset(rect.right, rect.bottom),
+        Offset(rect.right, rect.bottom - length),
       ),
     ];
     for (final corner in corners) {
       final path = Path()
         ..moveTo(corner.$1.dx, corner.$1.dy)
-        ..quadraticBezierTo(
-          corner.$2.dx,
-          corner.$2.dy,
-          corner.$3.dx,
-          corner.$3.dy,
-        );
+        ..lineTo(corner.$2.dx, corner.$2.dy)
+        ..lineTo(corner.$3.dx, corner.$3.dy);
       canvas.drawPath(path, accent);
     }
   }

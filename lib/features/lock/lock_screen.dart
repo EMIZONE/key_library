@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/motion.dart';
 import '../../app/settings_controller.dart';
 import '../../domain/ports/key_profile_repository.dart';
 import '../../domain/ports/scan_history_repository.dart';
@@ -72,18 +74,32 @@ class _AppLockGateState extends State<AppLockGate> {
 
   @override
   Widget build(BuildContext context) {
+    final Widget child;
     if (_checking) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (_locked) {
-      return LockScreen(
+      child = const Scaffold(
+        key: ValueKey<String>('lock-checking'),
+        body: Center(child: CircularProgressIndicator()),
+      );
+    } else if (_locked) {
+      child = LockScreen(
+        key: const ValueKey<String>('lock-surface'),
         lockService: widget.lockService,
         biometricEnabled: widget.settings.biometricEnabled,
         onUnlocked: () => setState(() => _locked = false),
         onForgotPin: _resetPinAndEraseData,
       );
+    } else {
+      child = KeyedSubtree(
+        key: const ValueKey<String>('app-content'),
+        child: widget.child,
+      );
     }
-    return widget.child;
+    return AnimatedSwitcher(
+      duration: motionDuration(context, AppMotion.slow),
+      switchInCurve: AppMotion.standard,
+      switchOutCurve: AppMotion.exit,
+      child: child,
+    );
   }
 }
 
@@ -105,15 +121,21 @@ class LockScreen extends StatefulWidget {
   State<LockScreen> createState() => _LockScreenState();
 }
 
-class _LockScreenState extends State<LockScreen> {
+class _LockScreenState extends State<LockScreen>
+    with SingleTickerProviderStateMixin {
   String _digits = '';
   String? _error;
   bool _verifying = false;
   int _failedAttempts = 0;
+  late final AnimationController _shakeController;
 
   @override
   void initState() {
     super.initState();
+    _shakeController = AnimationController(
+      vsync: this,
+      duration: AppMotion.shake,
+    );
     if (widget.biometricEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_biometric());
@@ -121,10 +143,16 @@ class _LockScreenState extends State<LockScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _shakeController.dispose();
+    super.dispose();
+  }
+
   Future<void> _biometric() async {
     if (_verifying) return;
     final ok = await widget.lockService.authenticateBiometric(
-      'Desbloquea Key Library',
+      AppStrings.of(context).t('Desbloquea Key Library'),
     );
     if (!mounted) return;
     if (ok) {
@@ -152,6 +180,7 @@ class _LockScreenState extends State<LockScreen> {
         widget.onUnlocked();
       } else {
         unawaited(HapticFeedback.heavyImpact());
+        if (!reduceMotionOf(context)) _shakeController.forward(from: 0);
         _failedAttempts++;
         setState(() {
           _verifying = false;
@@ -234,26 +263,40 @@ class _LockScreenState extends State<LockScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      for (var i = 0; i < 6; i++)
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          margin: const EdgeInsets.symmetric(horizontal: 5),
-                          width: 14,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: i < _digits.length
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.surfaceContainerHighest,
-                            border: Border.all(
-                              color: theme.colorScheme.outlineVariant,
+                  AnimatedBuilder(
+                    animation: _shakeController,
+                    builder: (BuildContext context, Widget? child) {
+                      final t = _shakeController.value;
+                      final dx = t == 0
+                          ? 0.0
+                          : math.sin(t * math.pi * 4) * 9 * (1 - t);
+                      return Transform.translate(
+                        offset: Offset(dx, 0),
+                        child: child,
+                      );
+                    },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        for (var i = 0; i < 6; i++)
+                          AnimatedContainer(
+                            duration: motionDuration(context, AppMotion.fast),
+                            curve: AppMotion.standard,
+                            margin: const EdgeInsets.symmetric(horizontal: 5),
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: i < _digits.length
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.surfaceContainerHighest,
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   SizedBox(
@@ -537,7 +580,7 @@ Future<bool> showPinVerifyDialog(
                   key: const ValueKey<String>('pin-verify-biometric'),
                   onPressed: () async {
                     final authed = await lockService.authenticateBiometric(
-                      'Confirma tu identidad',
+                      s.t('Confirma tu identidad'),
                     );
                     if (authed && context.mounted) {
                       Navigator.of(dialogContext).pop(true);

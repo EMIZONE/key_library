@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
+import '../../app/app_page_route.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/reference_library_item.dart';
+import '../../l10n/app_strings.dart';
 import '../../services/ml/pipeline_config.dart';
 import 'enroll_screen.dart';
 import 'key_organization.dart';
@@ -17,10 +19,19 @@ class ProfileDetailScreen extends StatefulWidget {
     super.key,
     required this.dependencies,
     required this.profileId,
+    this.initialProfile,
+    this.heroTag,
   });
 
   final AppDependencies dependencies;
   final int profileId;
+
+  /// Profile already loaded by the catalog so the header (and its hero
+  /// transition) can be drawn before the remaining detail queries finish.
+  final KeyProfile? initialProfile;
+
+  /// Hero tag shared with the catalog row that opened this screen.
+  final String? heroTag;
 
   @override
   State<ProfileDetailScreen> createState() => _ProfileDetailScreenState();
@@ -39,6 +50,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _profile = widget.initialProfile;
     unawaited(_load());
   }
 
@@ -115,24 +127,28 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       builder: (BuildContext context) => _EditProfileDialog(profile: profile),
     );
     if (updated == null || !mounted) return;
+    final s = AppStrings.of(context);
     try {
       final saved = await widget.dependencies.repository.updateProfileMetadata(
         updated,
       );
       if (!mounted) return;
       setState(() => _profile = saved);
-      _showMessage('Cambios guardados.');
+      _showMessage(s.t('Cambios guardados.'));
     } on Object {
-      _showMessage('No se pudo actualizar la llave de referencia.');
+      _showMessage(s.t('No se pudo actualizar la llave de referencia.'));
     }
   }
 
   Future<void> _pickColor() async {
     final profile = _profile;
     if (profile == null) return;
+    final s = AppStrings.of(context);
     final selection = await showKeyColorPicker(
       context,
-      title: 'Color de «${profile.keywayCode}»',
+      title: s.tf('Color de «{name}»', <String, Object?>{
+        'name': profile.keywayCode,
+      }),
       selectedValue: profile.colorValue,
     );
     if (selection == null || !mounted) return;
@@ -145,15 +161,16 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       );
       if (!mounted) return;
       setState(() => _profile = saved);
-      _showMessage('Color actualizado.');
+      _showMessage(s.t('Color actualizado.'));
     } on Object {
-      _showMessage('No se pudo cambiar el color.');
+      _showMessage(s.t('No se pudo cambiar el color.'));
     }
   }
 
   Future<Keyring?> _createKeyring() async {
     final draft = await showKeyringEditDialog(context);
-    if (draft == null) return null;
+    if (draft == null || !mounted) return null;
+    final s = AppStrings.of(context);
     try {
       final created = await widget.dependencies.repository.createKeyring(
         name: draft.name,
@@ -164,7 +181,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       }
       return created;
     } on Object {
-      _showMessage('No se pudo crear el llavero.');
+      _showMessage(s.t('No se pudo crear el llavero.'));
       return null;
     }
   }
@@ -173,9 +190,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     final profile = _profile;
     final id = profile?.id;
     if (profile == null || id == null) return;
+    final s = AppStrings.of(context);
     final selected = await showKeyringMultiSelectDialog(
       context,
-      title: 'Llaveros de «${profile.keywayCode}»',
+      title: s.tf('Llaveros de «{name}»', <String, Object?>{
+        'name': profile.keywayCode,
+      }),
       keyrings: _keyrings,
       selectedIds: _profileKeyringIds,
       onCreateKeyring: (_) => _createKeyring(),
@@ -185,9 +205,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       await widget.dependencies.repository.setProfileKeyrings(id, selected);
       if (!mounted) return;
       setState(() => _profileKeyringIds = selected);
-      _showMessage('Llaveros actualizados.');
+      _showMessage(s.t('Llaveros actualizados.'));
     } on Object {
-      _showMessage('No se pudieron actualizar los llaveros.');
+      _showMessage(s.t('No se pudieron actualizar los llaveros.'));
     }
   }
 
@@ -195,7 +215,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     final profile = _profile;
     if (profile == null) return;
     final saved = await Navigator.of(context).push<KeyProfile>(
-      MaterialPageRoute<KeyProfile>(
+      AppPageRoute<KeyProfile>(
         builder: (BuildContext context) => EnrollScreen(
           dependencies: widget.dependencies,
           existingProfile: profile,
@@ -203,7 +223,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       ),
     );
     if (saved != null && mounted) {
-      _showMessage('Llave actualizada.');
+      _showMessage(AppStrings.of(context).t('Llave actualizada.'));
       await _load();
     }
   }
@@ -212,7 +232,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     final profile = _profile;
     if (profile == null || _references.isEmpty) return;
     final saved = await Navigator.of(context).push<KeyProfile>(
-      MaterialPageRoute<KeyProfile>(
+      AppPageRoute<KeyProfile>(
         builder: (BuildContext context) => EnrollScreen(
           dependencies: widget.dependencies,
           existingProfile: profile,
@@ -233,7 +253,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       ),
     );
     if (saved != null && mounted) {
-      _showMessage('Referencia añadida.');
+      _showMessage(AppStrings.of(context).t('Referencia añadida.'));
       await _load();
     }
   }
@@ -241,23 +261,27 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   Future<void> _delete() async {
     final profile = _profile;
     if (profile == null) return;
+    final s = AppStrings.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          title: const Text('¿Eliminar llave de referencia?'),
+          title: Text(s.t('¿Eliminar llave de referencia?')),
           content: Text(
-            '¿Eliminar «${profile.keywayCode}» y sus referencias de este dispositivo? Esta acción no se puede deshacer.',
+            s.tf(
+              '¿Eliminar «{name}» y sus referencias de este dispositivo? Esta acción no se puede deshacer.',
+              <String, Object?>{'name': profile.keywayCode},
+            ),
           ),
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancelar'),
+              child: Text(s.t('Cancelar')),
             ),
             FilledButton(
               key: const ValueKey<String>('confirm-delete-profile'),
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Eliminar'),
+              child: Text(s.t('Eliminar')),
             ),
           ],
         );
@@ -269,7 +293,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on Object {
-      _showMessage('No se pudo eliminar la llave de referencia.');
+      _showMessage(s.t('No se pudo eliminar la llave de referencia.'));
     }
   }
 
@@ -282,25 +306,26 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   Widget build(BuildContext context) {
     final profile = _profile;
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Detalle de la llave'),
+        title: Text(s.t('Detalle de la llave')),
         actions: <Widget>[
           if (profile != null)
             IconButton(
-              tooltip: 'Editar datos',
+              tooltip: s.t('Editar datos'),
               onPressed: _edit,
               icon: const Icon(Icons.edit_outlined),
             ),
           if (profile != null)
             IconButton(
-              tooltip: 'Eliminar llave',
+              tooltip: s.t('Eliminar llave'),
               onPressed: _delete,
               icon: const Icon(Icons.delete_outline),
             ),
         ],
       ),
-      body: _loading
+      body: _loading && _profile == null
           ? const Center(child: CircularProgressIndicator())
           : _error != null
           ? Center(
@@ -309,11 +334,14 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(_error!, textAlign: TextAlign.center),
+                    Text(
+                      s.localizeMessage(_error!),
+                      textAlign: TextAlign.center,
+                    ),
                     const SizedBox(height: 16),
                     OutlinedButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Volver al catálogo'),
+                      child: Text(s.t('Volver al catálogo')),
                     ),
                   ],
                 ),
@@ -332,9 +360,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                       children: <Widget>[
                         Row(
                           children: <Widget>[
-                            KeyIconAvatar(
-                              colorValue: profile.colorValue,
-                              radius: 26,
+                            _ProfileAvatarHero(
+                              heroTag: widget.heroTag,
+                              child: KeyIconAvatar(
+                                colorValue: profile.colorValue,
+                                radius: 26,
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -351,12 +382,15 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                               ),
                               onPressed: _pickColor,
                               icon: const Icon(Icons.palette_outlined),
-                              label: const Text('Color'),
+                              label: Text(s.t('Color')),
                             ),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Text('Llaveros', style: theme.textTheme.labelMedium),
+                        Text(
+                          s.t('Llaveros'),
+                          style: theme.textTheme.labelMedium,
+                        ),
                         const SizedBox(height: 6),
                         Wrap(
                           spacing: 8,
@@ -365,7 +399,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                           children: <Widget>[
                             if (_profileKeyrings.isEmpty)
                               Text(
-                                'Sin llavero',
+                                s.t('Sin llavero'),
                                 style: theme.textTheme.bodyMedium,
                               ),
                             for (final keyring in _profileKeyrings)
@@ -387,39 +421,41 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                               icon: const Icon(Icons.folder_outlined, size: 18),
                               label: Text(
                                 _profileKeyrings.isEmpty
-                                    ? 'Añadir a llavero'
-                                    : 'Editar llaveros',
+                                    ? s.t('Añadir a llavero')
+                                    : s.t('Editar llaveros'),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 12),
                         _InfoRow(
-                          label: 'Tipo',
-                          value: profile.keyType == KeyType.dimple
-                              ? 'Puntos · Beta'
-                              : 'Dientes',
+                          label: s.t('Tipo'),
+                          value: s.t(
+                            profile.keyType == KeyType.dimple
+                                ? 'Puntos · Beta'
+                                : 'Dientes',
+                          ),
                         ),
                         const SizedBox(height: 12),
                         _InfoRow(
-                          label: 'Fabricante',
-                          value: profile.manufacturer ?? 'Sin especificar',
+                          label: s.t('Fabricante'),
+                          value: profile.manufacturer ?? s.t('Sin especificar'),
                         ),
                         const SizedBox(height: 12),
                         _InfoRow(
-                          label: 'Notas',
+                          label: s.t('Notas'),
                           value: profile.notes.trim().isEmpty
-                              ? 'Sin notas'
+                              ? s.t('Sin notas')
                               : profile.notes,
                         ),
                         const SizedBox(height: 12),
                         _InfoRow(
-                          label: 'Creada',
+                          label: s.t('Creada'),
                           value: _formatTimestamp(profile.createdAtMs),
                         ),
                         const SizedBox(height: 12),
                         _InfoRow(
-                          label: 'Actualizada',
+                          label: s.t('Actualizada'),
                           value: _formatTimestamp(profile.updatedAtMs),
                         ),
                       ],
@@ -427,73 +463,105 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Icon(
-                              _embedded
-                                  ? Icons.verified_outlined
-                                  : Icons.warning_amber_outlined,
-                              color: _embedded
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.error,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
+                if (_loading)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  )
+                else ...<Widget>[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Icon(
                                 _embedded
-                                    ? 'Se puede identificar con el modelo actual'
-                                    : 'Necesita volver a enrolarse para el modelo actual',
-                                style: theme.textTheme.titleSmall,
+                                    ? Icons.verified_outlined
+                                    : Icons.warning_amber_outlined,
+                                color: _embedded
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.error,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  s.t(
+                                    _embedded
+                                        ? 'Se puede identificar con el modelo actual'
+                                        : 'Necesita volver a enrolarse para el modelo actual',
+                                  ),
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _references.isNotEmpty
+                                ? _references.length == 1
+                                      ? s.t(
+                                          '1 referencia aceptada guardada en este dispositivo. Las fotos de referencia de baja resolución se guardan de forma privada con esta llave.',
+                                        )
+                                      : s.tf(
+                                          '{count} referencias aceptadas guardadas en este dispositivo. Las fotos de referencia de baja resolución se guardan de forma privada con esta llave.',
+                                          <String, Object?>{
+                                            'count': _references.length,
+                                          },
+                                        )
+                                : s.t(
+                                    'La referencia se construye con dos a cinco fotos y se guardan fotos pequeñas de forma privada con esta llave.',
+                                  ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          if (_embedded &&
+                              _references.isNotEmpty &&
+                              _references.length < 5) ...<Widget>[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              key: const ValueKey<String>(
+                                'add-reference-button',
+                              ),
+                              onPressed: _addReference,
+                              icon: const Icon(Icons.playlist_add),
+                              label: Text(
+                                s.tf(
+                                  'Añadir otra referencia ({count} / 5)',
+                                  <String, Object?>{
+                                    'count': _references.length,
+                                  },
+                                ),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _references.isNotEmpty
-                              ? '${_references.length} referencia${_references.length == 1 ? '' : 's'} aceptada${_references.length == 1 ? '' : 's'} guardada${_references.length == 1 ? '' : 's'} en este dispositivo. Las fotos de referencia de baja resolución se guardan de forma privada con esta llave.'
-                              : 'La referencia se construye con dos a cinco fotos y se guardan fotos pequeñas de forma privada con esta llave.',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        if (_embedded &&
-                            _references.isNotEmpty &&
-                            _references.length < 5) ...<Widget>[
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            key: const ValueKey<String>('add-reference-button'),
-                            onPressed: _addReference,
-                            icon: const Icon(Icons.playlist_add),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            onPressed: _reEnroll,
+                            icon: const Icon(Icons.add_a_photo_outlined),
                             label: Text(
-                              'Añadir otra referencia (${_references.length} / 5)',
+                              s.t(
+                                _embedded
+                                    ? 'Reemplazar fotos y referencia'
+                                    : 'Volver a enrolar esta llave',
+                              ),
                             ),
                           ),
                         ],
-                        const SizedBox(height: 14),
-                        FilledButton.icon(
-                          onPressed: _reEnroll,
-                          icon: const Icon(Icons.add_a_photo_outlined),
-                          label: Text(
-                            _embedded
-                                ? 'Reemplazar fotos y referencia'
-                                : 'Volver a enrolar esta llave',
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                if (_embedded && _references.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 12),
-                  ReferenceLibraryCard(
-                    items: _library,
-                    referenceCount: _references.length,
-                  ),
+                  if (_embedded && _references.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    ReferenceLibraryCard(
+                      items: _library,
+                      referenceCount: _references.length,
+                      heroTagPrefix: 'profile-${profile.id}-ref',
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -508,6 +576,20 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     String two(int number) => number.toString().padLeft(2, '0');
     return '${value.year}-${two(value.month)}-${two(value.day)} '
         '${two(value.hour)}:${two(value.minute)}';
+  }
+}
+
+class _ProfileAvatarHero extends StatelessWidget {
+  const _ProfileAvatarHero({required this.heroTag, required this.child});
+
+  final String? heroTag;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tag = heroTag;
+    if (tag == null) return child;
+    return Hero(tag: tag, child: child);
   }
 }
 
@@ -578,8 +660,9 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return AlertDialog(
-      title: const Text('Editar llave de referencia'),
+      title: Text(s.t('Editar llave de referencia')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -587,26 +670,26 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             TextField(
               controller: _keyway,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Código de la llave (obligatorio)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: s.t('Código de la llave (obligatorio)'),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _manufacturer,
-              decoration: const InputDecoration(
-                labelText: 'Fabricante (opcional)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: s.t('Fabricante (opcional)'),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _notes,
               maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Notas (opcional)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: s.t('Notas (opcional)'),
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -615,12 +698,12 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
+          child: Text(s.t('Cancelar')),
         ),
         FilledButton(
           key: const ValueKey<String>('edit-profile-save'),
           onPressed: _keyway.text.trim().isEmpty ? null : _submit,
-          child: const Text('Guardar'),
+          child: Text(s.t('Guardar')),
         ),
       ],
     );

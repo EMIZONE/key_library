@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_dependencies.dart';
+import '../../app/app_page_route.dart';
+import '../../app/motion.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/scan_history_entry.dart';
+import '../../l10n/app_strings.dart';
 import '../catalog/key_organization.dart';
 
 class ScanHistoryScreen extends StatefulWidget {
@@ -71,7 +74,7 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
 
   Future<void> _open(ScanHistoryEntry entry) async {
     final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+      AppPageRoute<bool>(
         builder: (BuildContext context) => ScanHistoryDetailScreen(
           dependencies: widget.dependencies,
           entry: entry,
@@ -82,22 +85,24 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
   }
 
   Future<void> _clear() async {
+    final s = AppStrings.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
-        title: const Text('¿Borrar el historial de escaneos?'),
-        content: const Text(
-          'Se eliminarán todas las fotos de revisión y los overlays de detección guardados. '
-          'Las llaves del catálogo y sus descriptores no cambian.',
+        title: Text(s.t('¿Borrar el historial de escaneos?')),
+        content: Text(
+          s.t(
+            'Se eliminarán todas las fotos de revisión y los overlays de detección guardados. Las llaves del catálogo y sus descriptores no cambian.',
+          ),
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(s.t('Cancelar')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Borrar historial'),
+            child: Text(s.t('Borrar historial')),
           ),
         ],
       ),
@@ -109,82 +114,98 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
     } on Object {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo borrar el historial.')),
+        SnackBar(content: Text(s.t('No se pudo borrar el historial.'))),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Escaneos recientes'),
+        title: Text(s.t('Escaneos recientes')),
         actions: <Widget>[
           if (_entries.isNotEmpty)
             IconButton(
-              tooltip: 'Borrar todo el historial',
+              tooltip: s.t('Borrar todo el historial'),
               onPressed: _clear,
               icon: const Icon(Icons.delete_sweep_outlined),
             ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(_error!, textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: _load,
-                      child: const Text('Reintentar'),
-                    ),
-                  ],
+      body: AnimatedSwitcher(
+        duration: motionDuration(context, AppMotion.medium),
+        switchInCurve: AppMotion.standard,
+        switchOutCurve: AppMotion.exit,
+        child: _loading
+            ? const Center(
+                key: ValueKey<String>('history-loading'),
+                child: CircularProgressIndicator(),
+              )
+            : _error != null
+            ? Center(
+                key: const ValueKey<String>('history-error'),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        s.localizeMessage(_error!),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: _load,
+                        child: Text(s.t('Reintentar')),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            )
-          : _entries.isEmpty
-          ? const _EmptyHistory()
-          : ListView.separated(
-              key: const ValueKey<String>('scan-history-list'),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-              itemCount: _entries.length + 1,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (BuildContext context, int index) {
-                if (index == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-                    child: Text(
-                      'Las fotos de revisión se guardan de forma privada en este dispositivo y se borran automáticamente a los 7 días.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+              )
+            : _entries.isEmpty
+            ? const _EmptyHistory(key: ValueKey<String>('history-empty'))
+            : ListView.separated(
+                key: const ValueKey<String>('scan-history-list'),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                itemCount: _entries.length + 1,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (BuildContext context, int index) {
+                  if (index == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+                      child: Text(
+                        s.t(
+                          'Las fotos de revisión se guardan de forma privada en este dispositivo y se borran automáticamente a los 7 días.',
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    );
+                  }
+                  final entry = _entries[index - 1];
+                  final profileId = entry.profileId;
+                  return _HistoryTile(
+                    entry: entry,
+                    keyrings: profileId == null
+                        ? const <Keyring>[]
+                        : _keyringsByProfile[profileId] ?? const <Keyring>[],
+                    onTap: () => _open(entry),
                   );
-                }
-                final entry = _entries[index - 1];
-                final profileId = entry.profileId;
-                return _HistoryTile(
-                  entry: entry,
-                  keyrings: profileId == null
-                      ? const <Keyring>[]
-                      : _keyringsByProfile[profileId] ?? const <Keyring>[],
-                  onTap: () => _open(entry),
-                );
-              },
-            ),
+                },
+              ),
+      ),
     );
   }
 }
 
 class _EmptyHistory extends StatelessWidget {
-  const _EmptyHistory();
+  const _EmptyHistory({super.key});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(28),
@@ -197,10 +218,15 @@ class _EmptyHistory extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 12),
-            Text('Sin escaneos recientes', style: theme.textTheme.titleMedium),
+            Text(
+              s.t('Sin escaneos recientes'),
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 6),
             Text(
-              'Aquí aparecen las fotos de revisión de baja resolución cuando identificas una llave o guardas tomas de referencia. Caducan a los 7 días.',
+              s.t(
+                'Aquí aparecen las fotos de revisión de baja resolución cuando identificas una llave o guardas tomas de referencia. Caducan a los 7 días.',
+              ),
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall,
             ),
@@ -225,18 +251,21 @@ class _HistoryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final isReference = entry.kind == ScanHistoryKind.reference;
     final title = entry.keywayCode?.trim().isNotEmpty == true
         ? entry.keywayCode!
-        : 'Escaneo sin coincidencia';
+        : s.t('Escaneo sin coincidencia');
     final similarity = entry.similarity == null
         ? null
         : (entry.similarity!.clamp(0.0, 1.0) * 100).round();
     final details = <String>[
       if (entry.resultLabel != null && entry.resultLabel!.isNotEmpty)
-        _localizedResultLabel(entry.resultLabel!),
+        _localizedResultLabel(entry.resultLabel!, s),
       if (similarity != null) '$similarity%',
     ];
+    final thumbnailCacheSize = (68 * MediaQuery.devicePixelRatioOf(context))
+        .round();
     return Card(
       margin: EdgeInsets.zero,
       child: InkWell(
@@ -256,6 +285,7 @@ class _HistoryTile extends StatelessWidget {
                   entry.thumbnailJpeg,
                   width: 68,
                   height: 68,
+                  cacheWidth: thumbnailCacheSize,
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => SizedBox(
@@ -345,21 +375,16 @@ class _HistoryTile extends StatelessWidget {
 }
 
 /// Older history rows stored English labels; map them for display too.
-String _localizedResultLabel(String label) {
-  switch (label) {
-    case 'Best match':
-      return 'Mejor coincidencia';
-    case 'Possible matches':
-      return 'Coincidencias posibles';
-    case 'Ranked suggestions':
-      return 'Sugerencias ordenadas';
-    case 'No confident match':
-      return 'Sin coincidencia fiable';
-    case 'No match':
-      return 'Sin coincidencia';
-    default:
-      return label;
-  }
+String _localizedResultLabel(String label, AppStrings s) {
+  final key = switch (label) {
+    'Best match' => 'Mejor coincidencia',
+    'Possible matches' => 'Coincidencias posibles',
+    'Ranked suggestions' => 'Sugerencias ordenadas',
+    'No confident match' => 'Sin coincidencia fiable',
+    'No match' => 'Sin coincidencia',
+    _ => label,
+  };
+  return s.t(key);
 }
 
 class _KindBadge extends StatelessWidget {
@@ -370,6 +395,7 @@ class _KindBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
@@ -379,7 +405,7 @@ class _KindBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        isReference ? 'Referencia' : 'Identificación',
+        s.t(isReference ? 'Referencia' : 'Identificación'),
         style: theme.textTheme.labelSmall?.copyWith(
           color: isReference
               ? theme.colorScheme.onSecondaryContainer
@@ -447,7 +473,11 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
     } on Object {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo borrar este escaneo.')),
+        SnackBar(
+          content: Text(
+            AppStrings.of(context).t('No se pudo borrar este escaneo.'),
+          ),
+        ),
       );
     }
   }
@@ -456,6 +486,7 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
   Widget build(BuildContext context) {
     final entry = widget.entry;
     final theme = Theme.of(context);
+    final s = AppStrings.of(context);
     final hasDiagnostic = entry.diagnosticJpeg != null;
     final showDiagnostic = _showDetection && hasDiagnostic;
     final bytes = showDiagnostic ? entry.diagnosticJpeg! : entry.thumbnailJpeg;
@@ -464,10 +495,10 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
         : (entry.similarity!.clamp(0.0, 1.0) * 100).round();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Revisión del escaneo'),
+        title: Text(s.t('Revisión del escaneo')),
         actions: <Widget>[
           IconButton(
-            tooltip: 'Borrar escaneo',
+            tooltip: s.t('Borrar escaneo'),
             onPressed: _delete,
             icon: const Icon(Icons.delete_outline),
           ),
@@ -482,13 +513,13 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
               children: <Widget>[
                 ChoiceChip(
                   key: const ValueKey<String>('scan-view-photo'),
-                  label: const Text('Foto'),
+                  label: Text(s.t('Foto')),
                   selected: !showDiagnostic,
                   onSelected: (_) => setState(() => _showDetection = false),
                 ),
                 ChoiceChip(
                   key: const ValueKey<String>('scan-view-detection'),
-                  label: const Text('Detección'),
+                  label: Text(s.t('Detección')),
                   selected: showDiagnostic,
                   onSelected: (_) => setState(() => _showDetection = true),
                 ),
@@ -532,9 +563,9 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
           if (showDiagnostic) ...<Widget>[
             const SizedBox(height: 8),
             Text(
-              'Leyenda de detección: recuadro verde = llave seleccionada, recuadros rojos = '
-              'componentes descartados, cian = ventana de la pala, amarillo = eje de la '
-              'pala y borde superior, marca roja = punta, puntos cian = borde inferior.',
+              s.t(
+                'Leyenda de detección: recuadro verde = llave seleccionada, recuadros rojos = componentes descartados, cian = ventana de la pala, amarillo = eje de la pala y borde superior, marca roja = punta, puntos cian = borde inferior.',
+              ),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -542,35 +573,39 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
           ],
           const SizedBox(height: 16),
           _DetailRow(
-            label: 'Captura',
-            value: entry.kind == ScanHistoryKind.reference
-                ? 'Referencia de enrolamiento'
-                : 'Escaneo de identificación',
+            label: s.t('Captura'),
+            value: s.t(
+              entry.kind == ScanHistoryKind.reference
+                  ? 'Referencia de enrolamiento'
+                  : 'Escaneo de identificación',
+            ),
           ),
           if (entry.keywayCode != null)
-            _DetailRow(label: 'Llave', value: entry.keywayCode!),
+            _DetailRow(label: s.t('Llave'), value: entry.keywayCode!),
           if (entry.resultLabel != null)
             _DetailRow(
-              label: 'Resultado',
-              value: _localizedResultLabel(entry.resultLabel!),
+              label: s.t('Resultado'),
+              value: _localizedResultLabel(entry.resultLabel!, s),
             ),
           if (entry.profileId != null &&
               (_hasLoadedKeyrings || _keyrings.isNotEmpty))
             _DetailRow(
-              label: 'Llaveros',
+              label: s.t('Llaveros'),
               value: _keyrings.isEmpty
-                  ? 'Sin llavero'
+                  ? s.t('Sin llavero')
                   : _keyrings.map((k) => k.name).join(', '),
             ),
           if (similarity != null)
-            _DetailRow(label: 'Similitud', value: '$similarity%'),
+            _DetailRow(label: s.t('Similitud'), value: '$similarity%'),
           _DetailRow(
-            label: 'Capturado',
+            label: s.t('Capturado'),
             value: _formatTimestamp(entry.createdAtMs),
           ),
           const SizedBox(height: 12),
           Text(
-            'Las fotos de revisión se quedan en este dispositivo y caducan a los 7 días.',
+            s.t(
+              'Las fotos de revisión se quedan en este dispositivo y caducan a los 7 días.',
+            ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -579,7 +614,7 @@ class _ScanHistoryDetailScreenState extends State<ScanHistoryDetailScreen> {
           OutlinedButton.icon(
             onPressed: _delete,
             icon: const Icon(Icons.delete_outline),
-            label: const Text('Borrar este escaneo'),
+            label: Text(s.t('Borrar este escaneo')),
           ),
         ],
       ),

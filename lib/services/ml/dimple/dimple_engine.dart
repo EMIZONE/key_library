@@ -63,7 +63,9 @@ class DimplePreprocessResult {
 
 /// Rectifies the dimple face of a key and detects circular dimples.
 class DimpleEngine {
-  const DimpleEngine();
+  const DimpleEngine({this.enableDiagnostics = kKeyDiagnostics});
+
+  final bool enableDiagnostics;
 
   static const int faceSize = PipelineContract.dimpleFaceSize;
   static const int gridColumns = PipelineContract.dimpleGridColumns;
@@ -107,9 +109,11 @@ class DimpleEngine {
     // Work from a 768 px guide crop for segmentation and rectification.
     const guideSize = 768;
     final crop = _cropGuide(source, region, guideSize);
+    // The full decoded photo is no longer needed once the guide crop exists.
+    source = null;
     final cropMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
-    final luma = _lumaOf(crop);
+    final luma = _lumaOf(crop, guideSize);
     final mask = _segmentBlade(luma, guideSize);
     final segMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
@@ -120,7 +124,7 @@ class DimpleEngine {
         CaptureIssue.keyNotFound,
       ]);
     }
-    final frame = _rectify(crop, mask);
+    final frame = _rectify(crop, mask, guideSize);
     final rectifyMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
     if (frame == null) {
@@ -161,15 +165,24 @@ class DimpleEngine {
         CaptureIssue.noDimples,
       ]);
     }
-    final displayCrop = img.copyResize(
-      crop,
-      width: faceSize,
-      height: faceSize,
-      interpolation: img.Interpolation.linear,
+    final cropImage = img.Image.fromBytes(
+      width: guideSize,
+      height: guideSize,
+      bytes: crop.buffer,
+      bytesOffset: crop.offsetInBytes,
+      order: img.ChannelOrder.rgb,
     );
+    final img.Image? displayCrop = enableDiagnostics
+        ? img.copyResize(
+            cropImage,
+            width: faceSize,
+            height: faceSize,
+            interpolation: img.Interpolation.linear,
+          )
+        : null;
     final thumbnail = _encodeJpeg(
       img.copyResize(
-        displayCrop,
+        displayCrop ?? cropImage,
         width: 256,
         height: 256,
         interpolation: img.Interpolation.linear,
@@ -178,13 +191,11 @@ class DimpleEngine {
     );
     final thumbMs = total.elapsedMilliseconds - mark;
     mark = total.elapsedMilliseconds;
-    final diagnostic = _buildDiagnostic(
-      displayCrop,
-      rectified,
-      points,
-      detection,
-      channel,
-    );
+    // Detection overlays are debug-only; normal release builds skip both the
+    // 512 px preview and the 832x512 diagnostic JPEG.
+    final Uint8List? diagnostic = enableDiagnostics
+        ? _buildDiagnostic(displayCrop!, rectified, points, detection, channel)
+        : null;
     final diagMs = total.elapsedMilliseconds - mark;
     if (kKeyDiagnostics) {
       debugPrint(
@@ -192,7 +203,8 @@ class DimpleEngine {
         'rectify=${rectifyMs}ms circles=${circlesMs}ms '
         'channel=${channelMs}ms thumb=${thumbMs}ms diag=${diagMs}ms '
         'total=${total.elapsedMilliseconds}ms '
-        'thumbnailBytes=${thumbnail.length} diagnosticBytes=${diagnostic.length}',
+        'thumbnailBytes=${thumbnail.length} '
+        'diagnosticBytes=${diagnostic?.length ?? 0}',
       );
       // In the worker isolate DebugLog.current is null, but debugPrint is
       // forwarded to the main isolate where the persistent log is installed.
@@ -231,7 +243,7 @@ class DimpleEngine {
     return DimpleChannelDescriptor.descriptorFromFace(rgb, mask, face);
   }
 
-  static img.Image _cropGuide(
+  static Uint8List _cropGuide(
     img.Image source,
     CaptureRegion? region,
     int size,
@@ -336,26 +348,16 @@ class DimpleEngine {
         }
       }
     }
-    return img.Image.fromBytes(
-      width: size,
-      height: size,
-      bytes: out.buffer,
-      bytesOffset: out.offsetInBytes,
-      order: img.ChannelOrder.rgb,
-    );
+    return out;
   }
 
-  static Uint8List _lumaOf(img.Image image) {
-    final out = Uint8List(image.width * image.height);
-    var i = 0;
-    for (var y = 0; y < image.height; y++) {
-      for (var x = 0; x < image.width; x++) {
-        final p = image.getPixel(x, y);
-        out[i++] = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round().clamp(
-          0,
-          255,
-        );
-      }
+  static Uint8List _lumaOf(Uint8List rgb, int size) {
+    final out = Uint8List(size * size);
+    for (var i = 0; i < out.length; i++) {
+      final p = i * 3;
+      out[i] = (0.299 * rgb[p] + 0.587 * rgb[p + 1] + 0.114 * rgb[p + 2])
+          .round()
+          .clamp(0, 255);
     }
     return out;
   }
@@ -505,8 +507,11 @@ class DimpleEngine {
     stack.add(index);
   }
 
-  static _RectifiedFace? _rectify(img.Image crop, Uint8List mask) {
-    final srcSize = crop.width;
+  static _RectifiedFace? _rectify(
+    Uint8List cropRgb,
+    Uint8List mask,
+    int srcSize,
+  ) {
     var fgCount = 0;
     var sumX = 0.0;
     var sumY = 0.0;
@@ -655,16 +660,31 @@ class DimpleEngine {
           final y1 = math.min(y0 + 1, srcSize - 1);
           final tx = fx - x0;
           final ty = fy - y0;
-          final p00 = crop.getPixel(x0, y0);
-          final p10 = crop.getPixel(x1, y0);
-          final p01 = crop.getPixel(x0, y1);
-          final p11 = crop.getPixel(x1, y1);
-          double mix(num a, num b2, num c, num d) =>
+          final p00 = (y0 * srcSize + x0) * 3;
+          final p10 = (y0 * srcSize + x1) * 3;
+          final p01 = (y1 * srcSize + x0) * 3;
+          final p11 = (y1 * srcSize + x1) * 3;
+          double mix(int a, int b2, int c, int d) =>
               (a * (1 - tx) + b2 * tx) * (1 - ty) +
               (c * (1 - tx) + d * tx) * ty;
-          r = mix(p00.r, p10.r, p01.r, p11.r).round().clamp(0, 255);
-          g = mix(p00.g, p10.g, p01.g, p11.g).round().clamp(0, 255);
-          b = mix(p00.b, p10.b, p01.b, p11.b).round().clamp(0, 255);
+          r = mix(
+            cropRgb[p00],
+            cropRgb[p10],
+            cropRgb[p01],
+            cropRgb[p11],
+          ).round().clamp(0, 255);
+          g = mix(
+            cropRgb[p00 + 1],
+            cropRgb[p10 + 1],
+            cropRgb[p01 + 1],
+            cropRgb[p11 + 1],
+          ).round().clamp(0, 255);
+          b = mix(
+            cropRgb[p00 + 2],
+            cropRgb[p10 + 2],
+            cropRgb[p01 + 2],
+            cropRgb[p11 + 2],
+          ).round().clamp(0, 255);
           outMask[oy * faceSize + ox] = 255;
           maskCount++;
         }
@@ -856,6 +876,23 @@ class DimpleDetectionResult {
 class DimpleDetector {
   const DimpleDetector._();
 
+  static final List<double> _cos8 = List<double>.generate(
+    8,
+    (i) => math.cos(i * math.pi / 4),
+  );
+  static final List<double> _sin8 = List<double>.generate(
+    8,
+    (i) => math.sin(i * math.pi / 4),
+  );
+  static final List<double> _cos12 = List<double>.generate(
+    12,
+    (i) => math.cos(i * math.pi / 6),
+  );
+  static final List<double> _sin12 = List<double>.generate(
+    12,
+    (i) => math.sin(i * math.pi / 6),
+  );
+
   static List<DimplePoint> detect(Uint8List rgb, Uint8List mask, int size) {
     return detectDetailed(rgb, mask, size).points;
   }
@@ -935,10 +972,10 @@ class DimpleDetector {
         gradY[i] = (luma[i + g] - luma[i - g]) * 0.5;
       }
     }
-    final cos8 = List<double>.generate(8, (i) => math.cos(i * math.pi / 4));
-    final sin8 = List<double>.generate(8, (i) => math.sin(i * math.pi / 4));
-    final cos12 = List<double>.generate(12, (i) => math.cos(i * math.pi / 6));
-    final sin12 = List<double>.generate(12, (i) => math.sin(i * math.pi / 6));
+    final cos8 = _cos8;
+    final sin8 = _sin8;
+    final cos12 = _cos12;
+    final sin12 = _sin12;
 
     bool maskAt(double x, double y) {
       final xi = x.round();
@@ -992,6 +1029,7 @@ class DimpleDetector {
     final yStartSearch = (g * 0.10).round();
     final yStopSearch = (g * 0.97).round();
     final candidates = <_Candidate>[];
+    final sectorMeans = Float64List(8);
     for (var y = yStartSearch; y <= yStopSearch; y++) {
       for (var x = xStart; x <= xStop; x++) {
         final centerIdx = y * g + x;
@@ -1001,29 +1039,28 @@ class DimpleDetector {
         var best = _Candidate(0, 0, 0, 0);
         for (final r in radii) {
           final rf = r.toDouble();
-          if (!maskAt(xd, yd) ||
-              !maskAt(xd + 0.5 * rf, yd) ||
+          if (!maskAt(xd + 0.5 * rf, yd) ||
               !maskAt(xd - 0.5 * rf, yd) ||
               !maskAt(xd, yd + 0.5 * rf) ||
               !maskAt(xd, yd - 0.5 * rf)) {
             continue;
           }
-          final inner = <double>[
-            residual[centerIdx],
-            sampleResidual(xd + 0.45 * rf, yd),
-            sampleResidual(xd - 0.45 * rf, yd),
-            sampleResidual(xd, yd + 0.45 * rf),
-            sampleResidual(xd, yd - 0.45 * rf),
-          ];
-          final innerMean = inner.reduce((a, b) => a + b) / inner.length;
-          final sectorMeans = <double>[];
+          final innerMean =
+              (residual[centerIdx] +
+                  sampleResidual(xd + 0.45 * rf, yd) +
+                  sampleResidual(xd - 0.45 * rf, yd) +
+                  sampleResidual(xd, yd + 0.45 * rf) +
+                  sampleResidual(xd, yd - 0.45 * rf)) /
+              5.0;
+          var sectorCount = 0;
           var outerMean = 0.0;
           var outerCount = 0;
           var ringMaskHits = 0;
           for (var s = 0; s < 8; s++) {
             var sum = 0.0;
             var c = 0;
-            for (final mult in const <double>[1.25, 1.6]) {
+            for (var multIndex = 0; multIndex < 2; multIndex++) {
+              final mult = multIndex == 0 ? 1.25 : 1.6;
               final sx = xd + cos8[s] * rf * mult;
               final sy = yd + sin8[s] * rf * mult;
               final xi = sx.round();
@@ -1035,8 +1072,9 @@ class DimpleDetector {
               ringMaskHits++;
             }
             if (c > 0) {
-              sectorMeans.add(sum / c);
-              outerMean += sum / c;
+              final mean = sum / c;
+              sectorMeans[sectorCount++] = mean;
+              outerMean += mean;
               outerCount++;
             }
           }
@@ -1045,10 +1083,10 @@ class DimpleDetector {
           final contrast = innerMean - outerMean;
           if (contrast.abs() < 5.0) continue;
           var agree = 0;
-          for (final sector in sectorMeans) {
-            if ((innerMean - sector) * contrast > 0) agree++;
+          for (var i = 0; i < sectorCount; i++) {
+            if ((innerMean - sectorMeans[i]) * contrast > 0) agree++;
           }
-          final consistency = agree / sectorMeans.length;
+          final consistency = agree / sectorCount;
           if (consistency < 0.80) continue;
           final alignment = radialAlignment(
             xd,

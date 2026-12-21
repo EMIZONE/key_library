@@ -9,6 +9,7 @@ import 'package:offline_key_identifier/domain/ports/image_preprocessor.dart';
 import 'package:offline_key_identifier/domain/use_cases/enroll_key.dart';
 import 'package:offline_key_identifier/domain/use_cases/identify_key.dart';
 import 'package:offline_key_identifier/features/catalog/enroll_screen.dart';
+import 'package:offline_key_identifier/l10n/app_strings.dart';
 import 'package:offline_key_identifier/services/matching/enrollment_policy.dart';
 import 'package:offline_key_identifier/services/matching/match_decision_policy.dart';
 import 'package:offline_key_identifier/services/ml/pipeline_config.dart';
@@ -17,6 +18,31 @@ import '../support/fakes.dart';
 
 List<double> _unitVector(int dimensions) {
   return <double>[1.0, ...List<double>.filled(dimensions - 1, 0.0)];
+}
+
+RawPreviewFrame _texturedPreviewFrame() {
+  const width = 16;
+  const height = 16;
+  final bytes = Uint8List(width * height * 4);
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final value = (x + y).isEven ? 60 : 180;
+      final offset = (y * width + x) * 4;
+      bytes[offset] = value;
+      bytes[offset + 1] = value;
+      bytes[offset + 2] = value;
+      bytes[offset + 3] = 255;
+    }
+  }
+  return RawPreviewFrame(
+    width: width,
+    height: height,
+    format: CameraPixelFormat.bgra8888,
+    planes: <Uint8List>[bytes],
+    bytesPerRow: const <int>[width * 4],
+    bytesPerPixel: const <int>[4],
+    timestampMs: 1,
+  );
 }
 
 RawPreviewFrame _previewFrame() {
@@ -74,10 +100,18 @@ AppDependencies _dependencies({
 Future<void> _pumpCapture(
   WidgetTester tester,
   FakeCameraCapture camera,
-  AppDependencies dependencies,
-) async {
+  AppDependencies dependencies, {
+  Locale? locale,
+}) async {
   await tester.pumpWidget(
-    MaterialApp(home: EnrollScreen(dependencies: dependencies)),
+    MaterialApp(
+      locale: locale,
+      supportedLocales: AppStrings.supportedLocales,
+      localizationsDelegates: locale == null
+          ? null
+          : const <LocalizationsDelegate<Object>>[AppStringsDelegate()],
+      home: EnrollScreen(dependencies: dependencies),
+    ),
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
@@ -90,6 +124,112 @@ Future<void> _takeShot(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'status pill stays above the capture button and says framing ready',
+    (tester) async {
+      final camera = FakeCameraCapture();
+      final dependencies = _dependencies(
+        camera: camera,
+        preprocessor: FakeImagePreprocessor(
+          PreprocessSuccess(testProcessedImage()),
+        ),
+        extractor: FakeEmbeddingExtractor(
+          dimensions: PipelineContract.dimensions,
+          vector: _unitVector(PipelineContract.dimensions),
+        ),
+        repository: FakeKeyProfileRepository(),
+        scorer: FakeVectorScorer(),
+      );
+
+      await _pumpCapture(tester, camera, dependencies);
+      await tester.pump();
+      camera.emitFrame(_texturedPreviewFrame());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Encuadre listo'), findsOneWidget);
+      final pill = tester.getRect(
+        find.byKey(const ValueKey<String>('camera-feedback')),
+      );
+      final shutter = tester.getRect(
+        find.byKey(const ValueKey<String>('capture-button')),
+      );
+      expect(pill.bottom, lessThan(shutter.top - 80));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets('capture feedback and help switch to English', (tester) async {
+    final camera = FakeCameraCapture(
+      photos: <CapturedPhoto>[
+        CapturedPhoto(bytes: Uint8List.fromList(<int>[1, 2, 3])),
+      ],
+    );
+    final preprocessor = FakeImagePreprocessor(
+      PreprocessFailure(qualityWith(CaptureIssue.keyNotFound)),
+    );
+    final dependencies = _dependencies(
+      camera: camera,
+      preprocessor: preprocessor,
+      extractor: FakeEmbeddingExtractor(
+        dimensions: PipelineContract.dimensions,
+        vector: _unitVector(PipelineContract.dimensions),
+      ),
+      repository: FakeKeyProfileRepository(),
+      scorer: FakeVectorScorer(),
+    );
+
+    await _pumpCapture(
+      tester,
+      camera,
+      dependencies,
+      locale: const Locale('en'),
+    );
+    expect(find.text('Capture reference key'), findsOneWidget);
+    await _takeShot(tester);
+    expect(find.text('Position blade'), findsOneWidget);
+    expect(find.text('Coloca la pala'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey<String>('camera-feedback')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No blade was found'), findsOneWidget);
+    expect(find.text('How to capture a key'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('framing ready pill is translated to English', (tester) async {
+    final camera = FakeCameraCapture();
+    final dependencies = _dependencies(
+      camera: camera,
+      preprocessor: FakeImagePreprocessor(
+        PreprocessSuccess(testProcessedImage()),
+      ),
+      extractor: FakeEmbeddingExtractor(
+        dimensions: PipelineContract.dimensions,
+        vector: _unitVector(PipelineContract.dimensions),
+      ),
+      repository: FakeKeyProfileRepository(),
+      scorer: FakeVectorScorer(),
+    );
+    await _pumpCapture(
+      tester,
+      camera,
+      dependencies,
+      locale: const Locale('en'),
+    );
+    await tester.pump();
+    camera.emitFrame(_texturedPreviewFrame());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Framing ready'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets(
     'rejection stays visible as one compact pill until a retry succeeds',
     (tester) async {

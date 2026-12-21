@@ -216,7 +216,7 @@ class CaptureController extends ChangeNotifier {
         if (issue != null) return feedbackForIssue(issue);
         return const CameraFeedback(
           state: CameraFeedbackState.ready,
-          shortMessage: 'Lista',
+          shortMessage: 'Encuadre listo',
           details:
               'La pala y los dientes están dentro de la guía. Pulsa el obturador o activa la captura automática para que dispare cuando estés quieto.',
         );

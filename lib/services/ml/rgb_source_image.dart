@@ -17,9 +17,8 @@ class RgbSample {
 /// resize and rectification loops do not allocate per-pixel objects or go
 /// through dynamic pixel lookups.
 class RgbSourceImage {
-  RgbSourceImage._(this._image, this._rgb, this.width, this.height);
+  RgbSourceImage._(this._rgb, this.width, this.height);
 
-  final img.Image _image;
   final Uint8List _rgb;
   final int width;
   final int height;
@@ -53,7 +52,10 @@ class RgbSourceImage {
     }
     if (oriented.width <= 0 || oriented.height <= 0) return null;
     final rgb = oriented.getBytes(order: img.ChannelOrder.rgb);
-    return RgbSourceImage._(oriented, rgb, oriented.width, oriented.height);
+    // Keep only the packed RGB buffer; the decoded image can be collected as
+    // soon as it has been converted instead of staying alive for the whole
+    // preprocessing pass.
+    return RgbSourceImage._(rgb, oriented.width, oriented.height);
   }
 
   RgbSample sampleNearest(int x, int y) {
@@ -164,89 +166,6 @@ class RgbSourceImage {
       }
     }
     return out;
-  }
-
-  /// Resamples the rectangular region to `outWidth`×`outHeight` with area
-  /// averaging (each output pixel is the mean of the source pixels it covers).
-  /// Used when the region is much larger than the output, where area averaging
-  /// avoids aliasing small dimples.
-  Uint8List resampleRegionArea(
-    double left,
-    double top,
-    double regionWidth,
-    double regionHeight,
-    int outWidth,
-    int outHeight,
-  ) {
-    final out = Uint8List(outWidth * outHeight * 3);
-    final stepX = regionWidth / outWidth;
-    final stepY = regionHeight / outHeight;
-    var write = 0;
-    for (var y = 0; y < outHeight; y++) {
-      var sy0 = (top + y * stepY).floor();
-      var sy1 = (top + (y + 1) * stepY).ceil();
-      if (sy1 <= sy0) sy1 = sy0 + 1;
-      if (sy0 < 0) sy0 = 0;
-      if (sy1 > height) sy1 = height;
-      if (sy1 <= sy0) sy0 = math.max(0, sy1 - 1);
-      for (var x = 0; x < outWidth; x++) {
-        var sx0 = (left + x * stepX).floor();
-        var sx1 = (left + (x + 1) * stepX).ceil();
-        if (sx1 <= sx0) sx1 = sx0 + 1;
-        if (sx0 < 0) sx0 = 0;
-        if (sx1 > width) sx1 = width;
-        if (sx1 <= sx0) sx0 = math.max(0, sx1 - 1);
-        var r = 0;
-        var g = 0;
-        var b = 0;
-        var count = 0;
-        for (var sy = sy0; sy < sy1; sy++) {
-          var i = (sy * width + sx0) * 3;
-          for (var sx = sx0; sx < sx1; sx++) {
-            r += _rgb[i];
-            g += _rgb[i + 1];
-            b += _rgb[i + 2];
-            i += 3;
-            count++;
-          }
-        }
-        if (count == 0) {
-          out[write++] = 0;
-          out[write++] = 0;
-          out[write++] = 0;
-        } else {
-          out[write++] = (r / count).round();
-          out[write++] = (g / count).round();
-          out[write++] = (b / count).round();
-        }
-      }
-    }
-    return out;
-  }
-
-  /// Encodes a small review thumbnail from the already-decoded source image.
-  ///
-  /// The thumbnail never leaves app-private storage and is used only for the
-  /// short-lived scan history.
-  Uint8List? encodeThumbnailJpeg({int maxSide = 384, int quality = 65}) {
-    try {
-      final sourceMax = math.max(width, height);
-      if (sourceMax <= maxSide) {
-        return Uint8List.fromList(img.encodeJpg(_image, quality: quality));
-      }
-      final scale = maxSide / sourceMax;
-      final targetWidth = math.max(1, (width * scale).round());
-      final targetHeight = math.max(1, (height * scale).round());
-      final resized = img.copyResize(
-        _image,
-        width: targetWidth,
-        height: targetHeight,
-        interpolation: img.Interpolation.average,
-      );
-      return Uint8List.fromList(img.encodeJpg(resized, quality: quality));
-    } on Object {
-      return null;
-    }
   }
 
   static int _interpolate(

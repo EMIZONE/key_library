@@ -79,9 +79,39 @@ No reescribas el historial si la etiqueta ya se subió: publica una versión
 nueva. Para deshacer un commit ya subido sin reescribir historial usa
 `git revert <commit>`.
 
+## Firma de release (beta APK / Play Store)
+
+Las compilaciones `release` usan un keystore propio de subida (`key_library_upload.jks`),
+configurado en `android/app/build.gradle.kts` a partir de `android/key.properties`
+(excluido de git). Si falta `key.properties`, un build release falla con un error claro
+en vez de firmar con la clave debug.
+
+Ubicación usada en este equipo:
+
+- Keystore: `C:\Users\Emili\Documents\key_library_keystore\key_library_upload.jks`
+- Copia de `key.properties`: `C:\Users\Emili\Documents\key_library_keystore\key.properties`
+
+Guarda **dos copias de seguridad** del `.jks` y de las contraseñas fuera del repo. Si se
+pierde la clave, no se pueden publicar actualizaciones de la app con la misma firma.
+No subas `key.properties`, `*.jks` ni `*.keystore` a git.
+
+El APK release firmado con este keystore **no se puede instalar encima del APK debug**
+anterior en el mismo teléfono porque la firma cambia; hay que exportar una copia
+`.klbak`, desinstalar el build debug e instalar el release (e importar la copia).
+
+Para compilar la beta arm64:
+
+```powershell
+flutter build apk --release --split-per-abi --target-platform android-arm64
+```
+
+El APK queda en `build\app\outputs\flutter-apk\app-arm64-v8a-release.apk`.
+
 ## Pendiente para Play Store
 
-Las compilaciones release siguen firmadas con la clave de depuración
-(`android/app/build.gradle.kts`). Antes de publicar en Play Store hay que
-crear un keystore propio, configurar `android/key.properties` (excluido de
-git) y guardar una copia de seguridad de la clave.
+- Crear cuenta de desarrollador en Play Console y verificación de identidad.
+- Subir un AAB firmado (`flutter build appbundle --release`) y completar ficha,
+  Data Safety, Content Rating y Target Audience.
+- Publicar una URL pública con la política de privacidad.
+- Prueba cerrada con 12 testers durante 14 días si la cuenta es nueva.
+- Icono adaptativo (`mipmap-anydpi-v26`) y splash recomendados antes de producción.

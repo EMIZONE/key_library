@@ -32,6 +32,25 @@ class AppStrings {
     }
     return value;
   }
+
+  /// Translates a message produced by a controller or domain service. Handles
+  /// the composite enrollment messages whose prefix/suffix wrap a capture
+  /// hint, as well as plain message keys.
+  String localizeMessage(String message) {
+    const rejectedPrefix =
+        'Esta nueva toma no coincidió con tus tomas anteriores, así que no se añadió. Las tomas aceptadas se conservaron. ';
+    if (message.startsWith(rejectedPrefix)) {
+      final rest = message.substring(rejectedPrefix.length);
+      return '${t(rejectedPrefix.trim())} ${localizeMessage(rest)}';
+    }
+    const saveSuffix =
+        ' Tus tomas aceptadas se conservaron; repite la última toma o borra las muestras para empezar de nuevo.';
+    if (message.endsWith(saveSuffix)) {
+      final head = message.substring(0, message.length - saveSuffix.length);
+      return '${localizeMessage(head)} ${t(saveSuffix.trim())}';
+    }
+    return t(message);
+  }
 }
 
 class AppStringsDelegate extends LocalizationsDelegate<AppStrings> {
@@ -292,8 +311,8 @@ const Map<String, String> _en = <String, String>{
       'Delete “{name}” and its references from this device? This cannot be undone.',
   'Cambios guardados.': 'Changes saved.',
   // Capture help and labels
-  '• Sujeta la llave por la cabeza o el llavero, o colócala sobre una superficie que contraste con ella.\n• Pon la pala y los dientes dentro de la guía redondeada en cualquier ángulo. No tapes los dientes con los dedos.\n• Sujeta el teléfono aproximadamente encima de la pala. No hace falta un tapete impreso.\n• Toma dos o tres fotos cambiando el ángulo o girando la llave entre tomas. Las llaves giradas o al revés se reconocen automáticamente.\n• Toca la vista previa para enfocar, pellizca para acercar o usa los botones 1× y 2×.':
-      '• Hold the key by the head or keyring, or place it on a contrasting surface.\n• Place the blade and teeth inside the rounded guide at any angle. Keep fingers off the teeth.\n• Hold the phone roughly above the blade. No printed mat is needed.\n• Take two or three photos changing the angle or turning the key between shots. Rotated or upside-down keys are recognised automatically.\n• Tap the preview to focus, pinch to zoom or use the 1× and 2× buttons.',
+  '• Sujeta la llave por la cabeza o el llavero, o colócala sobre una superficie que contraste con ella.\n• Pon la pala y los dientes dentro de la guía en cualquier ángulo. No tapes los dientes con los dedos.\n• Sujeta el teléfono aproximadamente encima de la pala. No hace falta un tapete impreso.\n• Toma dos o tres fotos cambiando el ángulo o girando la llave entre tomas. Las llaves giradas o al revés se reconocen automáticamente.\n• Toca la vista previa para enfocar, pellizca para acercar o usa los botones 1× y 2×.':
+      '• Hold the key by the head or keyring, or place it on a contrasting surface.\n• Place the blade and teeth inside the guide at any angle. Keep fingers off the teeth.\n• Hold the phone roughly above the blade. No printed mat is needed.\n• Take two or three photos changing the angle or turning the key between shots. Rotated or upside-down keys are recognised automatically.\n• Tap the preview to focus, pinch to zoom or use the 1× and 2× buttons.',
   'Coloca la pala y pulsa el obturador':
       'Position the blade and press the shutter',
   'Bloqueo activado. Se pedirá el PIN al abrir la app.':
@@ -354,4 +373,212 @@ const Map<String, String> _en = <String, String>{
   'No se ven los puntos': 'Dimples not visible',
   'No se detectaron puntos en la cara de la llave. Acerca la cámara, enfoca bien la pala y usa luz difusa sin reflejos.':
       'No dimples were detected on the key face. Move closer, focus on the blade and use diffuse light without glare.',
+  'Beta': 'Beta',
+  'Funciones beta': 'Beta features',
+  'Muestra las opciones experimentales, como las llaves de puntos (Beta).':
+      'Shows experimental features, such as dimple keys (Beta).',
+  'Encuadre listo': 'Framing ready',
+  // Capture feedback, hints and enrollment messages
+  'Tomas de referencia {count} de {maxSamples}':
+      'Reference shots {count} of {maxSamples}',
+  'La pala y los dientes están dentro de la guía. Pulsa el obturador o activa la captura automática para que dispare cuando estés quieto.':
+      'The blade and teeth are inside the guide. Press the shutter or enable auto capture to shoot when you are steady.',
+  'No se pudo procesar esta toma. Repite la foto.':
+      'Could not process this shot. Retake the photo.',
+  'Capturada ✓ · Conservada': 'Captured ✓ · Kept',
+  'Capturada ✓ · Ángulo similar': 'Captured ✓ · Similar angle',
+  'Capturada ✓ · Una toma difiere': 'Captured ✓ · One shot differs',
+  'Espera a que termine el guardado actual.':
+      'Wait for the current save to finish.',
+  'Espera al guardado': 'Wait for saving',
+  'Ya tienes {count} tomas. Pulsa ✓ para revisar y guardar, o deshaz la última toma.':
+      'You already have {count} shots. Tap ✓ to review and save, or undo the last shot.',
+  'Cinco tomas listas · Pulsa ✓ para guardar':
+      'Five shots ready · Tap ✓ to save',
+  'No se pudo añadir esta toma porque el descriptor tuvo un tamaño inesperado. Repite la foto.':
+      'Could not add this shot because the descriptor had an unexpected size. Retake the photo.',
+  'No se pudo añadir esta toma porque el descriptor tuvo un tamaño inesperado. Las tomas aceptadas se conservaron; repite la foto.':
+      'Could not add this shot because the descriptor had an unexpected size. Accepted shots were kept; retake the photo.',
+  'Esta nueva toma no coincidió con tus tomas anteriores, así que no se añadió. Las tomas aceptadas se conservaron.':
+      'This new shot did not match your previous shots, so it was not added. Accepted shots were kept.',
+  'Tus tomas aceptadas se conservaron; repite la última toma o borra las muestras para empezar de nuevo.':
+      'Accepted shots were kept; retake the last shot or clear the samples to start over.',
+  'Escribe un código de llave.': 'Enter a key code.',
+  'Captura al menos dos fotos de la misma llave.':
+      'Take at least two photos of the same key.',
+  'No se pudo guardar esta llave de referencia. Inténtalo de nuevo.':
+      'Could not save this reference key. Try again.',
+  'Captura de dos a cinco fotos de la misma llave. Dos o tres suelen bastar.':
+      'Take two to five photos of the same key. Two or three are usually enough.',
+  'Las capturas no coinciden con el modelo activo. Repite las fotos de referencia.':
+      'The shots do not match the active model. Retake the reference photos.',
+  'No se pudo comparar esta llave con el catálogo local.':
+      'Could not compare this key with the local catalog.',
+  'No se pudo comparar esta llave con el catálogo local. Inténtalo de nuevo.':
+      'Could not compare this key with the local catalog. Try again.',
+  'La pantalla de captura se cerró antes de comparar la llave.':
+      'The capture screen closed before comparing the key.',
+  'La pantalla de captura se cerró antes de añadir esta toma.':
+      'The capture screen closed before adding this shot.',
+  'No se pudo cargar el catálogo de llaves.': 'Could not load the key catalog.',
+  'Se denegó el permiso de cámara. Permite el acceso a la cámara en los ajustes del sistema para capturar llaves.':
+      'Camera permission was denied. Allow camera access in system settings to capture keys.',
+  'El acceso a la cámara está restringido en este dispositivo. El catálogo sigue disponible.':
+      'Camera access is restricted on this device. The catalog is still available.',
+  'No hay una cámara trasera utilizable. El catálogo sigue disponible.':
+      'No usable rear camera was found. The catalog is still available.',
+  'No se pudo decodificar la imagen capturada. Repite la foto.':
+      'Could not decode the captured image. Retake the photo.',
+  'La imagen está borrosa. Sujeta el teléfono firme, toca para enfocar y repite la foto.':
+      'The image is blurry. Hold the phone steady, tap to focus and retake the photo.',
+  'La imagen está demasiado oscura. Busca una luz más clara y uniforme sin hacer sombra sobre la llave.':
+      'The image is too dark. Find brighter, even light without casting a shadow over the key.',
+  'La imagen está sobreexpuesta. Aléjate de la luz directa o baja el brillo.':
+      'The image is overexposed. Move away from direct light or lower the brightness.',
+  'Un reflejo tapa parte de la llave o de la superficie. Inclina un poco el teléfono o tapa la fuente de luz.':
+      'Glare covers part of the key or the surface. Tilt the phone slightly or shade the light source.',
+  'No se encontró ninguna pala dentro de la guía. Sujeta o coloca la llave para que la pala contraste con el fondo, no tapes los dientes con los dedos e inténtalo de nuevo.':
+      'No blade was found inside the guide. Hold or place the key so the blade contrasts with the background, keep fingers off the teeth and try again.',
+  'La pala toca el borde del área de captura. Aléjate un poco para que toda la pala y los dientes queden dentro de la guía.':
+      'The blade touches the edge of the capture area. Move back a little so the whole blade and teeth stay inside the guide.',
+  'Se detectó más de un objeto grande. Deja solo la pala de la llave objetivo dentro de la guía y mantén el llavero u otras llaves fuera.':
+      'More than one large object was detected. Leave only the target key blade inside the guide and keep the keyring or other keys out.',
+  'El contorno de la pala no se distingue bien del fondo. Usa un fondo que contraste, evita sombras y reflejos y no tapes los dientes con los dedos.':
+      'The blade outline does not stand out well from the background. Use a contrasting background, avoid shadows and glare and keep fingers off the teeth.',
+  'La cámara se está moviendo. Sujeta el teléfono firme un momento.':
+      'The camera is moving. Hold the phone steady for a moment.',
+  'Sujeta la llave por la cabeza o el llavero y coloca la pala y los dientes dentro de la guía en cualquier ángulo.':
+      'Hold the key by the head or keyring and place the blade and teeth inside the guide at any angle.',
+  'Las capturas se parecen poco entre sí para ser la misma llave. Repite la última toma desde un ángulo algo distinto o girando la llave; las tomas aceptadas se conservan.':
+      'The shots look too different from each other to be the same key. Retake the last shot from a slightly different angle or turning the key; accepted shots are kept.',
+  'No se pudo construir una huella fiable con esas tomas. Repite las fotos de referencia.':
+      'A reliable fingerprint could not be built from those shots. Retake the reference photos.',
+  'El modelo incluido no está disponible o no es válido. El catálogo sigue disponible.':
+      'The bundled model is unavailable or invalid. The catalog is still available.',
+  // Enrollment UI
+  'Añadir referencia a {name}': 'Add reference to {name}',
+  'Volver a enrolar {name}': 'Re-enroll {name}',
+  '¿Conservar esta toma?': 'Keep this shot?',
+  'Esta toma no coincide': 'This shot does not match',
+  'Esta toma se parece menos que de costumbre a las demás de la misma llave. ¿Guardarla igualmente como referencia? Puedes deshacerla antes de guardar.':
+      'This shot looks less similar than usual to the other shots of the same key. Keep it as a reference anyway? You can undo it before saving.',
+  'Esta toma difiere demasiado de las referencias de esta llave, así que no se guardará. Repítela con buena luz y la llave centrada.':
+      'This shot differs too much from this key’s references, so it will not be saved. Retake it with good light and the key centred.',
+  'Repetir': 'Retake',
+  'Conservar toma': 'Keep shot',
+  '¿Descartar las tomas nuevas?': 'Discard new shots?',
+  '¿Borrar las tomas de referencia?': 'Delete reference shots?',
+  'Solo se descartan las tomas capturadas en esta sesión. Las referencias ya guardadas de esta llave se conservan.':
+      'Only shots captured in this session are discarded. References already saved for this key are kept.',
+  'Se eliminan las tomas capturadas en esta sesión para empezar de nuevo. Las llaves guardadas del catálogo no cambian.':
+      'Shots captured in this session are deleted to start over. Saved catalog keys are unchanged.',
+  'Borrar tomas': 'Delete shots',
+  'No se pudo crear el llavero.': 'Could not create the keyring.',
+  '1 captura lista': '1 shot ready',
+  '{count} capturas listas': '{count} shots ready',
+  'Puedes guardar con {count} o más. También sirven tomas giradas o con la llave al revés.':
+      'You can save with {count} or more. Rotated shots or shots with the key upside down also work.',
+  'Color de la llave': 'Key colour',
+  'Aún no hay llaveros. Puedes crear uno para agrupar esta llave.':
+      'There are no keyrings yet. You can create one to group this key.',
+  'Máximo de {count} tomas alcanzado': 'Maximum of {count} shots reached',
+  // Catalog / profile / keyrings
+  'Llave «{name}» guardada en {keyrings}.': 'Key “{name}” saved in {keyrings}.',
+  'Llavero actualizado.': 'Keyring updated.',
+  'No se pudo actualizar el llavero.': 'Could not update the keyring.',
+  'Llavero «{name}» eliminado.': 'Keyring “{name}” deleted.',
+  'No se pudo eliminar el llavero.': 'Could not delete the keyring.',
+  'Llave renombrada.': 'Key renamed.',
+  'No se pudo renombrar la llave.': 'Could not rename the key.',
+  'Llave «{name}» eliminada.': 'Key “{name}” deleted.',
+  'No se pudo eliminar la llave.': 'Could not delete the key.',
+  '{count} llave(s) necesitan volver a enrolarse para el modelo actual.':
+      '{count} key(s) need to be re-enrolled for the current model.',
+  '1 llave': '1 key',
+  '{count} llaves': '{count} keys',
+  'Esta llave de referencia ya no existe.':
+      'This reference key no longer exists.',
+  'No se pudo cargar esta llave de referencia.':
+      'Could not load this reference key.',
+  'No se pudo actualizar la llave de referencia.':
+      'Could not update the reference key.',
+  'Llave actualizada.': 'Key updated.',
+  'Referencia añadida.': 'Reference added.',
+  'No se pudo eliminar la llave de referencia.':
+      'Could not delete the reference key.',
+  '1 referencia aceptada guardada en este dispositivo. Las fotos de referencia de baja resolución se guardan de forma privada con esta llave.':
+      '1 reference accepted and saved on this device. Low-resolution reference photos are stored privately with this key.',
+  '{count} referencias aceptadas guardadas en este dispositivo. Las fotos de referencia de baja resolución se guardan de forma privada con esta llave.':
+      '{count} references accepted and saved on this device. Low-resolution reference photos are stored privately with this key.',
+  'La referencia se construye con dos a cinco fotos y se guardan fotos pequeñas de forma privada con esta llave.':
+      'The reference is built from two to five photos and small photos are stored privately with this key.',
+  // Reference library
+  'Todavía no hay fotos guardadas para estas referencias antiguas. Vuelve a enrolar o añade una referencia para guardar fotos.':
+      'There are no saved photos for these old references yet. Re-enroll or add a reference to save photos.',
+  '{withPhotos} de {referenceCount} fotos de referencia guardadas de forma privada en este dispositivo para esta llave. Toca una para revisar la foto y su perfil de dientes.':
+      '{withPhotos} of {referenceCount} reference photos saved privately on this device for this key. Tap one to review the photo and its teeth profile.',
+  'Referencia {count}': 'Reference {count}',
+  'Ref {count}': 'Ref {count}',
+  'Geometría derivada del descriptor de referencia guardado. Línea tenue = puntos originales · Línea sólida = vista suavizada. La comparación usa el perfil original.':
+      'Geometry derived from the saved reference descriptor. Faint line = original points · Solid line = smoothed view. Matching uses the original profile.',
+  'Overlay de detección para esta toma de referencia exacta.':
+      'Detection overlay for this exact reference shot.',
+  'Foto en color de baja resolución guardada de forma privada para esta referencia.':
+      'Low-resolution colour photo stored privately for this reference.',
+  'No se puede dibujar este descriptor de referencia.':
+      'This reference descriptor cannot be drawn.',
+  // Scan history
+  'No se pudieron cargar los escaneos recientes.':
+      'Could not load recent scans.',
+  'Se eliminarán todas las fotos de revisión y los overlays de detección guardados. Las llaves del catálogo y sus descriptores no cambian.':
+      'All saved review photos and detection overlays will be deleted. Catalog keys and their descriptors are unchanged.',
+  'No se pudo borrar el historial.': 'Could not clear the history.',
+  'Borrar todo el historial': 'Clear all history',
+  'Las fotos de revisión se guardan de forma privada en este dispositivo y se borran automáticamente a los 7 días.':
+      'Review photos are stored privately on this device and are automatically deleted after 7 days.',
+  'Aquí aparecen las fotos de revisión de baja resolución cuando identificas una llave o guardas tomas de referencia. Caducan a los 7 días.':
+      'Low-resolution review photos appear here when you identify a key or save reference shots. They expire after 7 days.',
+  'Escaneo sin coincidencia': 'Scan without a match',
+  'Hay que volver a enrolar': 'Re-enrollment required',
+  'Sin coincidencia': 'No match',
+  'Referencia': 'Reference',
+  'Identificación': 'Identification',
+  'No se pudo borrar este escaneo.': 'Could not delete this scan.',
+  'Borrar escaneo': 'Delete scan',
+  'Leyenda de detección: recuadro verde = llave seleccionada, recuadros rojos = componentes descartados, cian = ventana de la pala, amarillo = eje de la pala y borde superior, marca roja = punta, puntos cian = borde inferior.':
+      'Detection legend: green box = selected key, red boxes = discarded components, cyan = blade window, yellow = blade axis and top edge, red mark = tip, cyan dots = bottom edge.',
+  'Referencia de enrolamiento': 'Enrollment reference',
+  'Escaneo de identificación': 'Identification scan',
+  'Las fotos de revisión se quedan en este dispositivo y caducan a los 7 días.':
+      'Review photos stay on this device and expire after 7 days.',
+  // Teeth comparison
+  'Comparación del contorno de los dientes. Llave escaneada en azul sólido, referencia guardada en naranja discontinuo, mayores diferencias sombreadas en rojo.':
+      'Teeth outline comparison. Scanned key in solid blue, saved reference in dashed orange, largest differences shaded red.',
+  'Llave escaneada': 'Scanned key',
+  'Referencia guardada': 'Saved reference',
+  'Mayores diferencias': 'Largest differences',
+  'No hay un perfil de referencia guardado para dibujar esta llave.':
+      'There is no saved reference profile to draw this key.',
+  'La orientación del escaneo coincide con la referencia guardada':
+      'Scan orientation matches the saved reference',
+  'Escaneo ajustado a la referencia guardada: {labels}':
+      'Scan aligned to saved reference: {labels}',
+  'Comparación coseno simple (descriptor antiguo)':
+      'Plain cosine comparison (old descriptor)',
+  'volteada': 'flipped side',
+  'invertida': 'reversed',
+  'desplazamiento {value}': 'shift {value}',
+  'escala {value}%': 'scale {value}%',
+  'Ref {count} · {percent}%': 'Ref {count} · {percent}%',
+  'Referencia más cercana: Ref {count} · {percent}%':
+      'Closest reference: Ref {count} · {percent}%',
+  'Ver escaneo en su orientación original':
+      'View scan in its original orientation',
+  'Alinear escaneo con la referencia guardada':
+      'Align scan with saved reference',
+  'Vista ligeramente suavizada · Escala vertical exagerada · Solo geometría, no es una foto':
+      'Slightly smoothed view · Exaggerated vertical scale · Geometry only, not a photo',
+  'Pellizca para acercar y arrastra para mover.':
+      'Pinch to zoom and drag to pan.',
+  'Confirma tu identidad': 'Confirm your identity',
 };

@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
+
 /// Slide + fade page transition used across the app. Honors the system
 /// "reduce motion" accessibility setting.
 class AppPageRoute<T> extends PageRouteBuilder<T> {
   AppPageRoute({required WidgetBuilder builder, super.settings})
     : super(
-        transitionDuration: const Duration(milliseconds: 300),
-        reverseTransitionDuration: const Duration(milliseconds: 240),
+        transitionDuration: AppMotion.page,
+        reverseTransitionDuration: AppMotion.pageReverse,
         pageBuilder: (BuildContext context, _, _) => builder(context),
         transitionsBuilder:
             (
@@ -15,23 +17,11 @@ class AppPageRoute<T> extends PageRouteBuilder<T> {
               Animation<double> secondaryAnimation,
               Widget child,
             ) {
-              if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-                return child;
-              }
-              final curved = CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOutCubic,
-                reverseCurve: Curves.easeInCubic,
-              );
-              return FadeTransition(
-                opacity: curved,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0.06, 0.025),
-                    end: Offset.zero,
-                  ).animate(curved),
-                  child: child,
-                ),
+              return SlideFadePageTransitionsBuilder.buildSlideFade(
+                context,
+                animation,
+                child,
+                begin: const Offset(0.06, 0.025),
               );
             },
       );
@@ -41,6 +31,27 @@ class AppPageRoute<T> extends PageRouteBuilder<T> {
 class SlideFadePageTransitionsBuilder extends PageTransitionsBuilder {
   const SlideFadePageTransitionsBuilder();
 
+  static Widget buildSlideFade(
+    BuildContext context,
+    Animation<double> animation,
+    Widget child, {
+    Offset begin = const Offset(0.055, 0.02),
+  }) {
+    if (reduceMotionOf(context)) return child;
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: AppMotion.standard,
+      reverseCurve: AppMotion.exit,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: begin, end: Offset.zero).animate(curved),
+        child: child,
+      ),
+    );
+  }
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -49,23 +60,6 @@ class SlideFadePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-      return child;
-    }
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0.055, 0.02),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      ),
-    );
+    return buildSlideFade(context, animation, child);
   }
 }

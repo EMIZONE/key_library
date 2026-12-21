@@ -209,22 +209,33 @@ class KeySegmenter {
     final total = width * height;
     final labels = Int32List(total);
     final queue = Int32List(total);
+    final foreground = Uint8List(total);
+    var shadowPixels = 0;
+    // Classify each guide pixel once. The flood fill below reads this mask
+    // instead of re-evaluating the colour clusters for every neighbour.
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        final index = row + x;
+        final rgbIndex = index * 3;
+        final r = mat.rgb[rgbIndex];
+        final g = mat.rgb[rgbIndex + 1];
+        final b = mat.rgb[rgbIndex + 2];
+        if (background.isForeground(r, g, b)) {
+          foreground[index] = 1;
+        } else if (background.isShadowLike(r, g, b)) {
+          shadowPixels++;
+        }
+      }
+    }
     var nextLabel = 0;
     final components = <_Component>[];
-    var shadowPixels = 0;
 
     for (var y = y0; y <= y1; y++) {
+      final row = y * width;
       for (var x = x0; x <= x1; x++) {
-        final start = y * width + x;
-        if (labels[start] != 0) continue;
-        final index = start * 3;
-        final r = mat.rgb[index];
-        final g = mat.rgb[index + 1];
-        final b = mat.rgb[index + 2];
-        if (!background.isForeground(r, g, b)) {
-          if (background.isShadowLike(r, g, b)) shadowPixels++;
-          continue;
-        }
+        final start = row + x;
+        if (labels[start] != 0 || foreground[start] == 0) continue;
 
         nextLabel++;
         var head = 0;
@@ -273,14 +284,11 @@ class KeySegmenter {
           void visit(int nx, int ny) {
             if (nx < x0 || nx > x1 || ny < y0 || ny > y1) return;
             final neighbor = ny * width + nx;
-            if (labels[neighbor] != 0) return;
+            if (labels[neighbor] != 0 || foreground[neighbor] == 0) return;
             final ni = neighbor * 3;
             final nr = mat.rgb[ni];
             final ng = mat.rgb[ni + 1];
             final nb = mat.rgb[ni + 2];
-            if (!background.isForeground(nr, ng, nb)) {
-              return;
-            }
             // Do not merge touching background patterns or a finger of a very
             // different colour into the key. Gradual shading on one object
             // stays connected.
@@ -380,9 +388,13 @@ class KeySegmenter {
       return const SegmentationFailure(CaptureIssue.multipleKeys);
     }
 
+    final selectedLabels = Uint8List(nextLabel + 1);
+    for (final label in mainLabels) {
+      selectedLabels[label] = 1;
+    }
     final mask = Uint8List(total);
     for (var i = 0; i < total; i++) {
-      if (mainLabels.contains(labels[i])) mask[i] = 255;
+      if (selectedLabels[labels[i]] != 0) mask[i] = 255;
     }
     _fillEnclosedHoles(mask, width, x0, y0, x1, y1);
     final diagnostics = <SegmentationComponent>[
