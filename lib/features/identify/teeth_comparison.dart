@@ -168,48 +168,58 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
       if (samples[i] != null) i,
   ];
   if (valid.length < 12) return samples;
+  const degree = 4;
+  const terms = degree + 1;
   final half = (samples.length - 1) / 2.0;
   double xs(int i) => half == 0 ? 0 : (i - half) / half;
-  List<double> fitQuadratic(double Function(int) valueAt) {
+  List<double> fitPolynomial(double Function(int) valueAt) {
     final m = List<List<double>>.generate(
-      3,
-      (_) => List<double>.filled(4, 0.0),
+      terms,
+      (_) => List<double>.filled(terms + 1, 0.0),
     );
+    final powers = List<double>.filled(2 * degree + 1, 0.0);
     for (final i in valid) {
       final x = xs(i);
-      final x2 = x * x;
       final y = valueAt(i);
-      final row = <double>[1.0, x, x2];
-      for (var a = 0; a < 3; a++) {
-        for (var b = 0; b < 3; b++) {
-          m[a][b] += row[a] * row[b];
+      var xp = 1.0;
+      for (var p = 0; p <= 2 * degree; p++) {
+        powers[p] = xp;
+        xp *= x;
+      }
+      xp = 1.0;
+      for (var a = 0; a < terms; a++) {
+        for (var b = 0; b < terms; b++) {
+          m[a][b] += powers[a + b];
         }
-        m[a][3] += row[a] * y;
+        m[a][terms] += xp * y;
+        xp *= x;
       }
     }
-    // Gaussian elimination on the 3x3 augmented system.
-    for (var col = 0; col < 3; col++) {
+    // Gaussian elimination with partial pivoting on the augmented system.
+    for (var col = 0; col < terms; col++) {
       var pivot = col;
-      for (var r = col + 1; r < 3; r++) {
+      for (var r = col + 1; r < terms; r++) {
         if (m[r][col].abs() > m[pivot][col].abs()) pivot = r;
       }
-      if (m[pivot][col].abs() < 1e-12) return const <double>[0, 0, 0];
+      if (m[pivot][col].abs() < 1e-12) {
+        return List<double>.filled(terms, 0.0);
+      }
       final tmp = m[col];
       m[col] = m[pivot];
       m[pivot] = tmp;
       final d = m[col][col];
-      for (var c = col; c < 4; c++) {
+      for (var c = col; c <= terms; c++) {
         m[col][c] /= d;
       }
-      for (var r = 0; r < 3; r++) {
+      for (var r = 0; r < terms; r++) {
         if (r == col) continue;
         final f = m[r][col];
-        for (var c = col; c < 4; c++) {
+        for (var c = col; c <= terms; c++) {
           m[r][c] -= f * m[col][c];
         }
       }
     }
-    return <double>[m[0][3], m[1][3], m[2][3]];
+    return <double>[for (var a = 0; a < terms; a++) m[a][terms]];
   }
 
   final queryTopVals = <int, double>{
@@ -224,13 +234,19 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
   final referenceBottomVals = <int, double>{
     for (final i in valid) i: samples[i]!.referenceBottom,
   };
-  final qTopFit = fitQuadratic((i) => queryTopVals[i]!);
-  final qBottomFit = fitQuadratic((i) => queryBottomVals[i]!);
-  final rTopFit = fitQuadratic((i) => referenceTopVals[i]!);
-  final rBottomFit = fitQuadratic((i) => referenceBottomVals[i]!);
+  final qTopFit = fitPolynomial((i) => queryTopVals[i]!);
+  final qBottomFit = fitPolynomial((i) => queryBottomVals[i]!);
+  final rTopFit = fitPolynomial((i) => referenceTopVals[i]!);
+  final rBottomFit = fitPolynomial((i) => referenceBottomVals[i]!);
   double evalFit(List<double> c, int i) {
     final x = xs(i);
-    return c[0] + c[1] * x + c[2] * x * x;
+    var result = 0.0;
+    var xp = 1.0;
+    for (final coef in c) {
+      result += coef * xp;
+      xp *= x;
+    }
+    return result;
   }
 
   final output = List<TeethOverlaySample?>.filled(samples.length, null);
@@ -368,7 +384,7 @@ class _TeethComparisonPainter extends CustomPainter {
     // A stylized blade body with inward depth. The scale is shared by every
     // curve in this chart; physical blade thickness is not stored.
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.17;
+    final depthAmplitude = plotHeight * 0.075;
     final maxRepresented = depthUnit * 1.5;
 
     double xAt(int column) =>
@@ -605,7 +621,7 @@ class _TeethProfilePainter extends CustomPainter {
       depthUnit = percentile > 1e-12 ? percentile : 1.0;
     }
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.17;
+    final depthAmplitude = plotHeight * 0.075;
     final maxRepresented = depthUnit * 1.5;
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
