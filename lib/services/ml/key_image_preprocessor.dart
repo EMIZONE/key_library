@@ -124,6 +124,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         'bgFocus=${segmented.ringSharpness.toStringAsFixed(1)} '
         'colCov=${segmented.colourCoverage.toStringAsFixed(3)} '
         'focCov=${segmented.focusCoverage.toStringAsFixed(3)} '
+        'cenCov=${segmented.centralFocusCoverage.toStringAsFixed(3)} '
         'mode=${segmented.focusSegmented ? 'focus' : 'colour'} '
         'seed=${segmented.centreSeedUsed ? 'center' : 'auto'} '
         'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
@@ -955,7 +956,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     windowLength = math.min(windowLength, bladeLength + bladeThickness * 0.35);
     windowLength = math.min(windowLength, availableLength);
     const minWindowLength = 60.0;
-    if (windowLength < minWindowLength || windowLength < bladeThickness * 2.4) {
+    if (windowLength < minWindowLength) {
       reject(
         'tinyWindow',
         'window=${windowLength.toStringAsFixed(1)} shaft=${bladeThickness.toStringAsFixed(1)} avail=${availableLength.toStringAsFixed(1)}',

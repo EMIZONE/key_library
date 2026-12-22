@@ -120,4 +120,28 @@ void main() {
       }
     },
   );
+
+  test('display baseline flattening removes the perspective wedge drift', () {
+    final samples = <TeethOverlaySample?>[
+      for (var i = 0; i < 200; i++)
+        TeethOverlaySample(
+          column: i,
+          queryTop:
+              0.0004 * (i - 100) * (i - 100) / 100 +
+              (i >= 60 && i < 80 ? 0.05 : 0),
+          queryBottom: -0.0003 * (i - 100) * (i - 100) / 100,
+          referenceTop: 0.0,
+          referenceBottom: 0.0,
+        ),
+    ];
+    final flat = flattenTeethOverlayBaseline(samples);
+    expect(flat, hasLength(samples.length));
+    // The smooth quadratic drift is removed from the spine edge...
+    expect(flat[0]!.queryBottom.abs(), lessThan(0.002));
+    expect(flat[100]!.queryBottom.abs(), lessThan(0.002));
+    expect(flat[199]!.queryBottom.abs(), lessThan(0.002));
+    // ...while the tooth deviation keeps its depth relative to the baseline.
+    final tooth = flat[70]!.queryTop - flat[50]!.queryTop;
+    expect(tooth, greaterThan(0.03));
+  });
 }

@@ -2,6 +2,11 @@ import '../../domain/models/key_type.dart';
 
 /// Active deterministic pipeline for identifying keys from teeth geometry.
 ///
+/// Version 20 strengthens complex-background handling (focused key on
+/// bright/plain or busy defocused scenes: local-axis corridor reconstruction,
+/// top-right opening, largest-body cleanup, significant crosshair anchoring)
+/// and flattens the displayed teeth-profile baseline (display only).
+///
 /// Version 19 fits the blade axis locally around the guide crosshair on
 /// focus-built silhouettes (a hand/wrist or bow lobe in focus beside the head
 /// no longer tilts the axis and the rectified edges), keeping the version 18
@@ -16,9 +21,9 @@ import '../../domain/models/key_type.dart';
 /// sampling still keeps the rectified blade and descriptor small enough for
 /// cooler on-device scanning.
 class PipelineContract {
-  static const String pipelineId = 'key-blade-geometry-v19.p1';
+  static const String pipelineId = 'key-blade-geometry-v20.p1';
   static const String preprocessingVersion =
-      'quality-gated-contrast-grouped-v19';
+      'quality-gated-contrast-grouped-v20';
 
   /// Size of the rectified blade used by the teeth descriptor.
   static const int bladeInputSize = 384;

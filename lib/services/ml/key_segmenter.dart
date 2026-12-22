@@ -75,6 +75,7 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.ringSharpness = 0,
     this.colourCoverage = 0,
     this.focusCoverage = 0,
+    this.centralFocusCoverage = 0,
     this.focusSegmented = false,
     Uint8List? geometryMask,
   }) : geometryMask = geometryMask ?? mask;
@@ -134,6 +135,10 @@ class SegmentationSuccess extends SegmentationOutcome {
 
   /// Fraction of guide-region pixels reaching the in-focus detail gate.
   final double focusCoverage;
+
+  /// Fraction of the central disk (radius 0.27 x width around the crosshair)
+  /// reaching the in-focus detail gate.
+  final double centralFocusCoverage;
 
   /// True when the mask was built from the in-focus detail response because
   /// the background is defocused. The mask then already describes the real
@@ -272,29 +277,46 @@ class KeySegmenter {
     // clearly fuller body (a flat/solid object with no internal texture, as
     // in crisp patterned backgrounds where the colour mask is complete).
     var focusCount = 0;
+    var centralFocusCount = 0;
+    var centralPixels = 0;
     final focusGate = sharpness == null || focusDetail == null
         ? double.infinity
         : math.max(3.2, separation.ringFocus * 3.0);
     if (sharpness != null && focusDetail != null) {
+      final centreX = (x0 + x1) / 2.0;
+      final centreY = (y0 + y1) / 2.0;
+      final centralRadius = width * 0.27;
+      final centralRadiusSq = centralRadius * centralRadius;
       for (var y = y0; y <= y1; y++) {
         final row = y * width;
+        final dy = y - centreY;
         for (var x = x0; x <= x1; x++) {
-          if (focusDetail[row + x] >= focusGate) focusCount++;
+          final on = focusDetail[row + x] >= focusGate;
+          if (on) focusCount++;
+          final dx = x - centreX;
+          if (dx * dx + dy * dy <= centralRadiusSq) {
+            centralPixels++;
+            if (on) centralFocusCount++;
+          }
         }
       }
     }
     final focusCoverage = regionPixels == 0 ? 0.0 : focusCount / regionPixels;
+    final centralFocusCoverage = centralPixels == 0
+        ? 0.0
+        : centralFocusCount / centralPixels;
     final focusSegmented =
         sharpness != null &&
         focusDetail != null &&
-        ringSharpness > 0.6 &&
+        ringSharpness > 0.05 &&
         ringSharpness < 5.0 &&
         focusCount > 0 &&
-        // A real in-focus metal key has internal machining detail covering a
-        // meaningful part of the guide. A flat synthetic/plain object only
-        // shows a thin outline response, so the colour silhouette is fuller
-        // and stays the primary mask there.
-        (focusCoverage >= 0.05 || colourCoverage < 0.06);
+        // A real in-focus metal key has dense machining detail around the
+        // crosshair (also on bright/plain surfaces where the background ring
+        // itself is almost flat). A flat synthetic/plain object only shows a
+        // thin outline response or sharp background motifs away from the
+        // centre, so the colour silhouette stays the primary mask there.
+        (centralFocusCoverage >= 0.10 || colourCoverage < 0.06);
     final focusPixels = Uint8List(total);
     if (focusSegmented) {
       // Focus-only mask: the colour mask also accepts smooth interior blobs
@@ -311,6 +333,72 @@ class KeySegmenter {
           } else {
             foreground[idx] = 0;
           }
+        }
+      }
+    }
+
+    // Local blade axis and corridor around the crosshair for the focus-built
+    // silhouette. The key is a straight band of nearly constant cross-axis
+    // coordinate v around the crosshair; window frames or lamp rings far to
+    // the sides in v are outside this corridor. Slice direction comes from
+    // the focus pixels near the crosshair, not from the whole mask PCA, so
+    // connected background lines cannot tilt or hollow the blade.
+    var axisDx = 0.0;
+    var axisDy = 0.0;
+    var corridorCenter = double.nan;
+    var corridorHalf = 0.0;
+    if (focusSegmented) {
+      final centreX = (x0 + x1) / 2.0;
+      final centreY = (y0 + y1) / 2.0;
+      final radius = width * 0.20;
+      final radiusSq = radius * radius;
+      var n = 0;
+      var sx = 0.0;
+      var sy = 0.0;
+      var sxx = 0.0;
+      var syy = 0.0;
+      var sxy = 0.0;
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        final dy = y - centreY;
+        for (var x = x0; x <= x1; x++) {
+          if (foreground[row + x] == 0) continue;
+          final dx = x - centreX;
+          if (dx * dx + dy * dy > radiusSq) continue;
+          n++;
+          sx += dx;
+          sy += dy;
+          sxx += dx * dx;
+          syy += dy * dy;
+          sxy += dx * dy;
+        }
+      }
+      if (n >= 60) {
+        final mx = sx / n;
+        final my = sy / n;
+        final vxx = sxx / n - mx * mx;
+        final vyy = syy / n - my * my;
+        final vxy = sxy / n - mx * my;
+        final angle = 0.5 * math.atan2(2 * vxy, vxx - vyy);
+        axisDx = math.cos(angle);
+        axisDy = math.sin(angle);
+        var vMin = double.infinity;
+        var vMax = double.negativeInfinity;
+        for (var y = y0; y <= y1; y++) {
+          final row = y * width;
+          final dy = y - centreY;
+          for (var x = x0; x <= x1; x++) {
+            if (foreground[row + x] == 0) continue;
+            final dx = x - centreX;
+            if (dx * dx + dy * dy > radiusSq) continue;
+            final v = -x * axisDy + y * axisDx;
+            if (v < vMin) vMin = v;
+            if (v > vMax) vMax = v;
+          }
+        }
+        if (vMax >= vMin) {
+          corridorCenter = (vMin + vMax) / 2.0;
+          corridorHalf = math.max(16.0, (vMax - vMin) * 0.75);
         }
       }
     }
@@ -423,9 +511,19 @@ class KeySegmenter {
       }
     }
 
+    final minArea =
+        (regionPixels * (focusSegmented ? 0.0004 : minComponentAreaFraction))
+            .round()
+            .clamp(60, regionPixels);
+    final componentArea = Int32List(nextLabel + 1);
+    for (final component in components) {
+      componentArea[component.label] = component.area;
+    }
     var seedLabel = 0;
     if (seedUsed || (focusSegmented && seed != null)) {
-      final maxSeedRadius = focusSegmented ? 24 : 3;
+      final maxSeedRadius = focusSegmented
+          ? math.max(24, (width * 0.10).round())
+          : 3;
       for (
         var radius = 0;
         radius <= maxSeedRadius && seedLabel == 0;
@@ -438,16 +536,15 @@ class KeySegmenter {
             final ny = centreY + dy;
             if (nx < x0 || nx > x1 || ny < y0 || ny > y1) continue;
             final label = labels[ny * width + nx];
-            if (label != 0) seedLabel = label;
+            // Ignore tiny isolated focus specks inside a hollow blade: only
+            // a real (significant) component can anchor the selection.
+            if (label != 0 && componentArea[label] >= minArea) {
+              seedLabel = label;
+            }
           }
         }
       }
     }
-
-    final minArea =
-        (regionPixels * (focusSegmented ? 0.0004 : minComponentAreaFraction))
-            .round()
-            .clamp(60, regionPixels);
     final significant = components.where((c) => c.area >= minArea).toList()
       ..sort((a, b) => b.area.compareTo(a.area));
     if (significant.isEmpty) {
@@ -499,14 +596,10 @@ class KeySegmenter {
     if (seedLabel != 0) {
       for (final group in candidates) {
         if (!group.labels.contains(seedLabel)) continue;
-        // On defocused backgrounds the component under the crosshair is the
-        // object the user is aiming at; accept it unless it is a tiny stray
-        // fragment next to a much larger key-like group.
-        final credible =
-            !focusSegmented ||
-            group.area >= candidates.first.area * 0.20 ||
-            group.elongation >= 1.8;
-        if (credible) seededGroup = group;
+        // The crosshair marks the blade; always trust the object under it.
+        // Background window frames, lamp rims or blurred text can form
+        // larger elongated groups elsewhere in a complex scene.
+        seededGroup = group;
         break;
       }
     }
@@ -563,7 +656,32 @@ class KeySegmenter {
       // between its silhouette extremes, but only for slices of blade-like
       // width: a hollow hand or keyring outline beside the head must not turn
       // into a solid blob that hijacks the blade axis.
-      _fillSpanwiseConstrained(mask, width, x0, y0, x1, y1);
+      // Reconstruct cross-sections perpendicular to the local blade axis.
+      final medianSpan = _fillSpanwiseConstrained(
+        mask,
+        width,
+        x0,
+        y0,
+        x1,
+        y1,
+        axisDx: axisDx,
+        axisDy: axisDy,
+        corridorCenter: corridorCenter,
+        corridorHalf: corridorHalf,
+      );
+      // Remove thin stray structures that share the focus response (window
+      // frames, monitor text rows, lamp/light rims) while keeping the much
+      // thicker blade, bow and teeth. Radius scales with the blade width.
+      if (medianSpan > 0) {
+        // Only a small opening: it prunes very thin stray lines without
+        // touching tooth notches (a large radius rounded the teeth and hurt
+        // matching).
+        final radius = (medianSpan * 0.03).round().clamp(2, 4);
+        _openMask(mask, width, x0, y0, x1, y1, radius);
+      }
+      // Detached specks (background lights, text bits) must not hijack the
+      // tip and length measurements: keep only the single largest key body.
+      _keepLargestMaskComponent(mask, width, x0, y0, x1, y1);
     }
     _fillEnclosedHoles(mask, width, x0, y0, x1, y1);
     final diagnostics = <SegmentationComponent>[
@@ -609,6 +727,7 @@ class KeySegmenter {
       ringSharpness: ringSharpness,
       colourCoverage: colourCoverage,
       focusCoverage: focusCoverage,
+      centralFocusCoverage: centralFocusCoverage,
       focusSegmented: focusSegmented,
       geometryMask: geometryMask,
       keyColor: KeyColorCluster(
@@ -721,8 +840,15 @@ class KeySegmenter {
       );
       // Join bright/dark shading fragments of the same metal hue (chromaticity
       // stays close even when luminance changes), but never glue a warm
-      // background blob or skin region of a different hue to the blade.
-      if (chromaDelta > 0.045 || (lumaA - lumaB).abs() > 55) return false;
+      // background blob or skin region of a different hue to the blade. A
+      // metallic key has specular highlights much brighter than its dark
+      // grooves, so the focus-mask path allows a wider luminance step.
+      final lumaLimit = a.elongation >= 2.2 && b.elongation >= 2.2
+          ? 120.0
+          : 55.0;
+      if (chromaDelta > 0.045 || (lumaA - lumaB).abs() > lumaLimit) {
+        return false;
+      }
       if (ringSharpness > 0 && ringSharpness < 5.0) {
         // Defocused background: only merge fragments that are both in focus
         // and have a comparable sharpness, so blurred background patches that
@@ -835,25 +961,27 @@ class KeySegmenter {
     return groups;
   }
 
-  /// Fills gaps between the silhouette extremes of each slice across the
-  /// key's minor axis. Only slices whose total span is at most ~2.1x the
-  /// median slice span are reconstructed, so hollow blade bands fill in while
-  /// wide hand/keyring outlines next to the head stay as they are.
-  static void _fillSpanwiseConstrained(
+  /// Fills each cross-section perpendicular to the blade axis between its
+  /// silhouette extremes. Only slices whose total span is at most ~1.6x the
+  /// median slice span (the blade thickness) are reconstructed, so hollow
+  /// blade bands fill in while wide hand, bow or keyring regions stay out.
+  /// Returns the median slice span (a blade-width estimate), or 0 when the
+  /// mask is empty.
+  static int _fillSpanwiseConstrained(
     Uint8List mask,
     int width,
     int x0,
     int y0,
     int x1,
-    int y1,
-  ) {
+    int y1, {
+    double axisDx = 0,
+    double axisDy = 0,
+    double corridorCenter = double.nan,
+    double corridorHalf = 0,
+  }) {
     var count = 0;
     var sumX = 0.0;
     var sumY = 0.0;
-    var minX = width;
-    var maxX = 0;
-    var minY = y1;
-    var maxY = y0;
     for (var y = y0; y <= y1; y++) {
       final row = y * width;
       for (var x = x0; x <= x1; x++) {
@@ -861,122 +989,251 @@ class KeySegmenter {
         count++;
         sumX += x;
         sumY += y;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
       }
     }
-    if (count < 2) return;
-    final meanX = sumX / count;
-    final meanY = sumY / count;
-    var covXX = 0.0;
-    var covYY = 0.0;
-    var covXY = 0.0;
-    for (var y = minY; y <= maxY; y++) {
-      final row = y * width;
-      for (var x = minX; x <= maxX; x++) {
-        if (mask[row + x] == 0) continue;
-        final dx = x - meanX;
-        final dy = y - meanY;
-        covXX += dx * dx;
-        covYY += dy * dy;
-        covXY += dx * dy;
-      }
-    }
-    final angle = 0.5 * math.atan2(2 * covXY, covXX - covYY);
-    final horizontalSpans = math.sin(angle).abs() >= math.cos(angle).abs();
-    final gapLimit = math.max(
-      8,
-      (math.min(x1 - x0 + 1, y1 - y0 + 1) * 0.09).round(),
-    );
-
-    // Pass 1: measure the occupancy span of every slice.
-    final sliceStart = horizontalSpans ? y0 : x0;
-    final sliceEnd = horizontalSpans ? y1 : x1;
-    final spans = Int32List(sliceEnd - sliceStart + 1);
-    final firstPos = Int32List(spans.length);
-    final lastPos = Int32List(spans.length);
-    var positiveSlices = 0;
-    for (var s = sliceStart; s <= sliceEnd; s++) {
-      var first = -1;
-      var last = -1;
-      if (horizontalSpans) {
-        final row = s * width;
+    if (count < 2) return 0;
+    var dirX = axisDx;
+    var dirY = axisDy;
+    final axisLen = math.sqrt(dirX * dirX + dirY * dirY);
+    if (!axisLen.isFinite || axisLen < 0.5) {
+      // Fallback: principal axis of the mask itself.
+      final meanX = sumX / count;
+      final meanY = sumY / count;
+      var covXX = 0.0;
+      var covYY = 0.0;
+      var covXY = 0.0;
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
         for (var x = x0; x <= x1; x++) {
           if (mask[row + x] == 0) continue;
-          if (first < 0) first = x;
-          last = x;
-        }
-      } else {
-        for (var y = y0; y <= y1; y++) {
-          if (mask[y * width + s] == 0) continue;
-          if (first < 0) first = y;
-          last = y;
+          final dx = x - meanX;
+          final dy = y - meanY;
+          covXX += dx * dx;
+          covYY += dy * dy;
+          covXY += dx * dy;
         }
       }
-      final idx = s - sliceStart;
-      firstPos[idx] = first;
-      lastPos[idx] = last;
-      if (first >= 0) {
-        positiveSlices++;
-        spans[idx] = last - first + 1;
+      final angle = 0.5 * math.atan2(2 * covXY, covXX - covYY);
+      dirX = math.cos(angle);
+      dirY = math.sin(angle);
+    } else {
+      dirX /= axisLen;
+      dirY /= axisLen;
+    }
+    // Slice index along the major axis in 1 px bins. Pixels are projected on
+    // (s, v) where s is along the axis and v across it.
+    final sOffset = (width + y1 + 2).toDouble();
+    final sliceCount = 2 * sOffset.ceil() + 2;
+    final minV = Float32List(sliceCount);
+    final maxV = Float32List(sliceCount);
+    for (var i = 0; i < sliceCount; i++) {
+      minV[i] = double.infinity;
+      maxV[i] = double.negativeInfinity;
+    }
+    final useCorridor = corridorCenter.isFinite && corridorHalf > 0;
+    final corridorMin = corridorCenter - corridorHalf;
+    final corridorMax = corridorCenter + corridorHalf;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        if (mask[row + x] == 0) continue;
+        final s = x * dirX + y * dirY;
+        final v = -x * dirY + y * dirX;
+        if (useCorridor && (v < corridorMin || v > corridorMax)) continue;
+        final bin = (s + sOffset).round().clamp(0, sliceCount - 1);
+        if (v < minV[bin]) minV[bin] = v;
+        if (v > maxV[bin]) maxV[bin] = v;
       }
     }
-    if (positiveSlices == 0) return;
-    final sortedSpans = <int>[
-      for (final span in spans)
-        if (span > 0) span,
-    ]..sort();
-    final medianSpan = sortedSpans[sortedSpans.length ~/ 2];
-    final maxSpan = (medianSpan * 2.1).round();
-
-    // Pass 2: bridge internal gaps of blade-width slices.
-    for (var s = sliceStart; s <= sliceEnd; s++) {
-      final idx = s - sliceStart;
-      final first = firstPos[idx];
-      if (first < 0) continue;
-      final last = lastPos[idx];
-      if (last - first + 1 > maxSpan) continue;
-      var previousEnd = -1;
+    final spans = <int>[];
+    for (var i = 0; i < sliceCount; i++) {
+      if (maxV[i] >= minV[i]) {
+        spans.add((maxV[i] - minV[i]).ceil());
+      }
+    }
+    if (spans.isEmpty) return 0;
+    spans.sort();
+    final medianSpan = math.max(1, spans[spans.length ~/ 2]);
+    final maxSpan = (medianSpan * 1.6).round();
+    final gapLimit = math.max(12, (medianSpan * 0.9).round());
+    for (var bin = 0; bin < sliceCount; bin++) {
+      if (maxV[bin] < minV[bin]) continue;
+      final vFirst = minV[bin];
+      final vLast = maxV[bin];
+      final span = (vLast - vFirst).ceil();
+      if (span > maxSpan) continue;
+      var previousEnd = double.negativeInfinity;
       var inRun = false;
-      if (horizontalSpans) {
-        final row = s * width;
-        for (var x = first; x <= last; x++) {
-          final on = mask[row + x] != 0;
-          if (on) {
-            if (!inRun && previousEnd >= 0) {
-              final gap = x - previousEnd - 1;
+      final s = bin - sOffset;
+      void paintGap(double a, double b) {
+        final steps = ((b - a) * 2).ceil();
+        for (var k = 0; k <= steps; k++) {
+          final t = a + (b - a) * k / math.max(1, steps);
+          final px = (s * dirX - t * dirY).round();
+          final py = (s * dirY + t * dirX).round();
+          if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+          final idx = py * width + px;
+          if (mask[idx] != 0) continue;
+          mask[idx] = 255;
+          if (px + 1 <= x1) mask[idx + 1] = 255;
+        }
+      }
+
+      for (var v = vFirst; v <= vLast + 1e-6; v += 0.5) {
+        final px = (s * dirX - v * dirY).round();
+        final py = (s * dirY + v * dirX).round();
+        final on =
+            px >= x0 &&
+            px <= x1 &&
+            py >= y0 &&
+            py <= y1 &&
+            mask[py * width + px] != 0;
+        if (on) {
+          if (!inRun) {
+            if (previousEnd.isFinite) {
+              final gap = v - previousEnd;
               if (gap > 0 && gap <= gapLimit) {
-                for (var gx = previousEnd + 1; gx < x; gx++) {
-                  mask[row + gx] = 255;
-                }
+                paintGap(previousEnd, v);
               }
             }
             inRun = true;
-            previousEnd = x;
-          } else {
-            inRun = false;
           }
+          previousEnd = v;
+        } else {
+          inRun = false;
         }
-      } else {
-        for (var y = first; y <= last; y++) {
-          final on = mask[y * width + s] != 0;
-          if (on) {
-            if (!inRun && previousEnd >= 0) {
-              final gap = y - previousEnd - 1;
-              if (gap > 0 && gap <= gapLimit) {
-                for (var gy = previousEnd + 1; gy < y; gy++) {
-                  mask[gy * width + s] = 255;
-                }
-              }
-            }
-            inRun = true;
-            previousEnd = y;
-          } else {
-            inRun = false;
+      }
+    }
+    return medianSpan;
+  }
+
+  /// Morphological opening (erosion then dilation) with a square window of
+  /// radius [radius], used on solid focus silhouettes to prune thin attached
+  /// structures without touching the blade body or its tooth notches.
+  static void _openMask(
+    Uint8List mask,
+    int width,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+    int radius,
+  ) {
+    final eroded = Uint8List(mask.length);
+    _binaryMorphRegion(mask, eroded, width, x0, y0, x1, y1, radius, false);
+    _binaryMorphRegion(eroded, mask, width, x0, y0, x1, y1, radius, true);
+  }
+
+  static void _binaryMorphRegion(
+    Uint8List src,
+    Uint8List dst,
+    int width,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+    int radius,
+    bool dilate,
+  ) {
+    final temp = Uint8List(src.length);
+    final window = 2 * radius + 1;
+    final threshold = dilate ? 1 : window;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      var sum = 0;
+      for (var k = -radius; k <= radius; k++) {
+        final sx = (x0 + k).clamp(x0, x1);
+        if (src[row + sx] != 0) sum++;
+      }
+      for (var x = x0; x <= x1; x++) {
+        temp[row + x] = sum >= threshold ? 255 : 0;
+        final addX = (x + radius + 1).clamp(x0, x1);
+        final subX = (x - radius).clamp(x0, x1);
+        if (addX != subX) {
+          if (src[row + addX] != 0) sum++;
+          if (src[row + subX] != 0) sum--;
+        }
+      }
+    }
+    for (var x = x0; x <= x1; x++) {
+      var sum = 0;
+      for (var k = -radius; k <= radius; k++) {
+        final sy = (y0 + k).clamp(y0, y1);
+        if (temp[sy * width + x] != 0) sum++;
+      }
+      for (var y = y0; y <= y1; y++) {
+        dst[y * width + x] = sum >= threshold ? 255 : 0;
+        final addY = (y + radius + 1).clamp(y0, y1);
+        final subY = (y - radius).clamp(y0, y1);
+        if (addY != subY) {
+          if (temp[addY * width + x] != 0) sum++;
+          if (temp[subY * width + x] != 0) sum--;
+        }
+      }
+    }
+    dst.fillRange(0, y0 * width, 0);
+    dst.fillRange((y1 + 1) * width, dst.length, 0);
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      dst.fillRange(row, row + x0, 0);
+      dst.fillRange(row + x1 + 1, row + width, 0);
+    }
+  }
+
+  /// Keeps only the largest 4-connected component of a binary mask inside
+  /// the guide region, clearing detached specks.
+  static void _keepLargestMaskComponent(
+    Uint8List mask,
+    int width,
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+  ) {
+    final labels = Int32List(mask.length);
+    final queue = Int32List((x1 - x0 + 1) * (y1 - y0 + 1));
+    var next = 0;
+    var bestLabel = 0;
+    var bestArea = 0;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        final start = row + x;
+        if (mask[start] == 0 || labels[start] != 0) continue;
+        next++;
+        var head = 0;
+        var tail = 0;
+        queue[tail++] = start;
+        labels[start] = next;
+        while (head < tail) {
+          final cur = queue[head++];
+          final cx = cur % width;
+          final cy = cur ~/ width;
+          void push(int nx, int ny) {
+            if (nx < x0 || nx > x1 || ny < y0 || ny > y1) return;
+            final ni = ny * width + nx;
+            if (mask[ni] == 0 || labels[ni] != 0) return;
+            labels[ni] = next;
+            queue[tail++] = ni;
           }
+
+          push(cx - 1, cy);
+          push(cx + 1, cy);
+          push(cx, cy - 1);
+          push(cx, cy + 1);
         }
+        if (tail > bestArea) {
+          bestArea = tail;
+          bestLabel = next;
+        }
+      }
+    }
+    if (bestLabel == 0) return;
+    for (var y = y0; y <= y1; y++) {
+      final row = y * width;
+      for (var x = x0; x <= x1; x++) {
+        final idx = row + x;
+        if (mask[idx] != 0 && labels[idx] != bestLabel) mask[idx] = 0;
       }
     }
   }

@@ -125,6 +125,97 @@ List<TeethOverlaySample?> smoothTeethOverlaySamples(
   return output;
 }
 
+/// Removes the slow quadratic drift (perspective/curvature residual) from
+/// each drawn edge curve. Display only: matching keeps using the raw
+/// descriptor, but the diagram then shows parallel blade edges with the tooth
+/// deviations instead of a wedge that seems to grow towards one end.
+List<TeethOverlaySample?> flattenTeethOverlayBaseline(
+  List<TeethOverlaySample?> samples,
+) {
+  final valid = <int>[
+    for (var i = 0; i < samples.length; i++)
+      if (samples[i] != null) i,
+  ];
+  if (valid.length < 12) return samples;
+  final half = (samples.length - 1) / 2.0;
+  double xs(int i) => half == 0 ? 0 : (i - half) / half;
+  List<double> fitQuadratic(double Function(int) valueAt) {
+    final m = List<List<double>>.generate(
+      3,
+      (_) => List<double>.filled(4, 0.0),
+    );
+    for (final i in valid) {
+      final x = xs(i);
+      final x2 = x * x;
+      final y = valueAt(i);
+      final row = <double>[1.0, x, x2];
+      for (var a = 0; a < 3; a++) {
+        for (var b = 0; b < 3; b++) {
+          m[a][b] += row[a] * row[b];
+        }
+        m[a][3] += row[a] * y;
+      }
+    }
+    // Gaussian elimination on the 3x3 augmented system.
+    for (var col = 0; col < 3; col++) {
+      var pivot = col;
+      for (var r = col + 1; r < 3; r++) {
+        if (m[r][col].abs() > m[pivot][col].abs()) pivot = r;
+      }
+      if (m[pivot][col].abs() < 1e-12) return const <double>[0, 0, 0];
+      final tmp = m[col];
+      m[col] = m[pivot];
+      m[pivot] = tmp;
+      final d = m[col][col];
+      for (var c = col; c < 4; c++) {
+        m[col][c] /= d;
+      }
+      for (var r = 0; r < 3; r++) {
+        if (r == col) continue;
+        final f = m[r][col];
+        for (var c = col; c < 4; c++) {
+          m[r][c] -= f * m[col][c];
+        }
+      }
+    }
+    return <double>[m[0][3], m[1][3], m[2][3]];
+  }
+
+  final queryTopVals = <int, double>{
+    for (final i in valid) i: samples[i]!.queryTop,
+  };
+  final queryBottomVals = <int, double>{
+    for (final i in valid) i: samples[i]!.queryBottom,
+  };
+  final referenceTopVals = <int, double>{
+    for (final i in valid) i: samples[i]!.referenceTop,
+  };
+  final referenceBottomVals = <int, double>{
+    for (final i in valid) i: samples[i]!.referenceBottom,
+  };
+  final qTopFit = fitQuadratic((i) => queryTopVals[i]!);
+  final qBottomFit = fitQuadratic((i) => queryBottomVals[i]!);
+  final rTopFit = fitQuadratic((i) => referenceTopVals[i]!);
+  final rBottomFit = fitQuadratic((i) => referenceBottomVals[i]!);
+  double evalFit(List<double> c, int i) {
+    final x = xs(i);
+    return c[0] + c[1] * x + c[2] * x * x;
+  }
+
+  final output = List<TeethOverlaySample?>.filled(samples.length, null);
+  for (final i in valid) {
+    final s = samples[i]!;
+    output[i] = TeethOverlaySample(
+      column: s.column,
+      queryTop: s.queryTop - evalFit(qTopFit, i),
+      queryBottom: s.queryBottom - evalFit(qBottomFit, i),
+      referenceTop: s.referenceTop - evalFit(rTopFit, i),
+      referenceBottom: s.referenceBottom - evalFit(rBottomFit, i),
+    );
+  }
+  return output;
+}
+
 /// Overlays a scanned teeth profile with one aligned saved reference.
 ///
 /// Both edges of both keys use the same vertical scale. The diagram is
@@ -220,7 +311,9 @@ class _TeethComparisonPainter extends CustomPainter {
       alignment: alignment,
       alignScanToReference: alignScanToReference,
     );
-    final samples = smoothTeethOverlaySamples(rawSamples);
+    final samples = flattenTeethOverlayBaseline(
+      smoothTeethOverlaySamples(rawSamples),
+    );
     final magnitudes = <double>[];
     for (final sample in samples) {
       if (sample == null) continue;
@@ -456,9 +549,12 @@ class _TeethProfilePainter extends CustomPainter {
       alignment: TeethAlignment.identity,
       alignScanToReference: true,
     );
-    final samples = smoothTeethOverlaySamples(rawSamples);
+    final samples = flattenTeethOverlayBaseline(
+      smoothTeethOverlaySamples(rawSamples),
+    );
+    final flatRaw = flattenTeethOverlayBaseline(rawSamples);
     final magnitudes = <double>[];
-    for (final sample in rawSamples) {
+    for (final sample in samples) {
       if (sample == null) continue;
       magnitudes
         ..add(sample.queryTop.abs())
@@ -520,12 +616,7 @@ class _TeethProfilePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     final rawTopPath = Path();
     final rawBottomPath = Path();
-    final rawProfile = buildTeethOverlaySamples(
-      query: profile,
-      reference: profile,
-      alignment: TeethAlignment.identity,
-      alignScanToReference: true,
-    );
+    final rawProfile = flatRaw;
     for (var i = 0; i < columns; i++) {
       final sample = rawProfile[i];
       if (sample == null) continue;
