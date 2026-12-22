@@ -144,4 +144,24 @@ void main() {
     final tooth = flat[70]!.queryTop - flat[50]!.queryTop;
     expect(tooth, greaterThan(0.03));
   });
+
+  test('cropTeethOverlayBand keeps the central teeth band re-indexed', () {
+    final samples = <TeethOverlaySample?>[
+      for (var i = 0; i < 384; i++)
+        TeethOverlaySample(
+          column: i,
+          queryTop: i / 1000.0,
+          queryBottom: -i / 1000.0,
+          referenceTop: 0,
+          referenceBottom: 0,
+        ),
+    ];
+    final band = cropTeethOverlayBand(samples);
+    expect(band.length, lessThan(384));
+    expect(band.length, greaterThan(240));
+    for (var i = 0; i < band.length; i++) {
+      expect(band[i]!.column, i);
+    }
+    expect(band.first!.queryTop, closeTo(64 / 1000.0, 0.021));
+  });
 }

@@ -125,6 +125,37 @@ List<TeethOverlaySample?> smoothTeethOverlaySamples(
   return output;
 }
 
+/// Keeps the central teeth band (1/6..5/6 of the columns) used for scoring
+/// and re-indexes it from 0. The tip point and the shoulder/head flare live
+/// outside this band; drawing them made the blade look like a wedge with
+/// perspective distortion even when the teeth matched.
+List<TeethOverlaySample?> cropTeethOverlayBand(
+  List<TeethOverlaySample?> samples,
+) {
+  final n = samples.length;
+  if (n < 48) return samples;
+  final start = (n / 6).floor().clamp(0, n - 2);
+  final end = (n * 5 / 6).ceil().clamp(start + 2, n);
+  final output = <TeethOverlaySample?>[];
+  for (var i = start; i < end; i++) {
+    final s = samples[i];
+    if (s == null) {
+      output.add(null);
+    } else {
+      output.add(
+        TeethOverlaySample(
+          column: output.length,
+          queryTop: s.queryTop,
+          queryBottom: s.queryBottom,
+          referenceTop: s.referenceTop,
+          referenceBottom: s.referenceBottom,
+        ),
+      );
+    }
+  }
+  return output;
+}
+
 /// Removes the slow quadratic drift (perspective/curvature residual) from
 /// each drawn edge curve. Display only: matching keeps using the raw
 /// descriptor, but the diagram then shows parallel blade edges with the tooth
@@ -312,8 +343,10 @@ class _TeethComparisonPainter extends CustomPainter {
       alignScanToReference: alignScanToReference,
     );
     final samples = flattenTeethOverlayBaseline(
-      smoothTeethOverlaySamples(rawSamples),
+      cropTeethOverlayBand(smoothTeethOverlaySamples(rawSamples)),
     );
+    final displayColumns = samples.length;
+    if (displayColumns < 2) return;
     final magnitudes = <double>[];
     for (final sample in samples) {
       if (sample == null) continue;
@@ -338,7 +371,8 @@ class _TeethComparisonPainter extends CustomPainter {
     final depthAmplitude = plotHeight * 0.17;
     final maxRepresented = depthUnit * 1.5;
 
-    double xAt(int column) => left + (column / (columns - 1)) * plotWidth;
+    double xAt(int column) =>
+        left + (column / (displayColumns - 1)) * plotWidth;
     double clampDepth(double depth) =>
         depth.clamp(-maxRepresented, maxRepresented).toDouble();
     double yTop(double depth) =>
@@ -384,7 +418,7 @@ class _TeethComparisonPainter extends CustomPainter {
       canvas.drawPath(band, mismatchPaint);
     }
 
-    for (var i = 0; i < columns - 1; i++) {
+    for (var i = 0; i < displayColumns - 1; i++) {
       final a = samples[i];
       final b = samples[i + 1];
       if (a == null || b == null) continue;
@@ -550,9 +584,13 @@ class _TeethProfilePainter extends CustomPainter {
       alignScanToReference: true,
     );
     final samples = flattenTeethOverlayBaseline(
-      smoothTeethOverlaySamples(rawSamples),
+      cropTeethOverlayBand(smoothTeethOverlaySamples(rawSamples)),
     );
-    final flatRaw = flattenTeethOverlayBaseline(rawSamples);
+    final flatRaw = flattenTeethOverlayBaseline(
+      cropTeethOverlayBand(rawSamples),
+    );
+    final displayColumns = samples.length;
+    if (displayColumns < 2) return;
     final magnitudes = <double>[];
     for (final sample in samples) {
       if (sample == null) continue;
@@ -569,7 +607,8 @@ class _TeethProfilePainter extends CustomPainter {
     final bodyHalf = plotHeight * 0.22;
     final depthAmplitude = plotHeight * 0.17;
     final maxRepresented = depthUnit * 1.5;
-    double xAt(int column) => left + (column / (columns - 1)) * plotWidth;
+    double xAt(int column) =>
+        left + (column / (displayColumns - 1)) * plotWidth;
     double clampDepth(double depth) =>
         depth.clamp(-maxRepresented, maxRepresented).toDouble();
     double yTop(double depth) =>
@@ -617,7 +656,7 @@ class _TeethProfilePainter extends CustomPainter {
     final rawTopPath = Path();
     final rawBottomPath = Path();
     final rawProfile = flatRaw;
-    for (var i = 0; i < columns; i++) {
+    for (var i = 0; i < rawProfile.length; i++) {
       final sample = rawProfile[i];
       if (sample == null) continue;
       final x = xAt(i);
