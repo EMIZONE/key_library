@@ -141,6 +141,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       guide,
       segmented.mask,
       segmented.geometryMask,
+      segmented.focusSegmented,
     );
     if (frame == null) {
       _dumpFailureDebug(guide, 'frame_null', mask: segmented.mask);
@@ -447,6 +448,7 @@ class KeyImagePreprocessor implements ImagePreprocessor {
     RgbImageData guide,
     Uint8List mask,
     Uint8List geometryMask,
+    bool focusSegmented,
   ) {
     final width = guide.width;
     final height = guide.height;
@@ -529,21 +531,21 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       return values[index];
     }
 
-    void fitAxis(List<int>? keep) {
+    void fitAxis(Int32List xs, Int32List ys, List<int>? keep) {
       var n = 0;
       var sx = 0.0;
       var sy = 0.0;
       if (keep == null) {
-        n = axisCount;
-        for (var i = 0; i < axisCount; i++) {
-          sx += axisX[i];
-          sy += axisY[i];
+        n = xs.length;
+        for (var i = 0; i < n; i++) {
+          sx += xs[i];
+          sy += ys[i];
         }
       } else {
         n = keep.length;
         for (final i in keep) {
-          sx += axisX[i];
-          sy += axisY[i];
+          sx += xs[i];
+          sy += ys[i];
         }
       }
       if (n < 3) return;
@@ -553,17 +555,17 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       var yy = 0.0;
       var xy = 0.0;
       if (keep == null) {
-        for (var i = 0; i < axisCount; i++) {
-          final dx = axisX[i] - cX;
-          final dy = axisY[i] - cY;
+        for (var i = 0; i < n; i++) {
+          final dx = xs[i] - cX;
+          final dy = ys[i] - cY;
           xx += dx * dx;
           yy += dy * dy;
           xy += dx * dy;
         }
       } else {
         for (final i in keep) {
-          final dx = axisX[i] - cX;
-          final dy = axisY[i] - cY;
+          final dx = xs[i] - cX;
+          final dy = ys[i] - cY;
           xx += dx * dx;
           yy += dy * dy;
           xy += dx * dy;
@@ -657,8 +659,29 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       return ((u - minU) / spanU * (bins - 1)).round().clamp(0, bins - 1);
     }
 
-    // First axis pass on the complete mask.
-    fitAxis(null);
+    // Initial axis: on a focus-built mask the crosshair sits on the blade,
+    // so fit the axis locally around the guide centre. A hand, wrist or
+    // keyring in focus beside the head would otherwise tilt the outline PCA
+    // by 15-20 degrees (distorting the axis line and the rectified edges).
+    if (focusSegmented) {
+      final centreX = width / 2.0;
+      final centreY = height / 2.0;
+      final radius = width * 0.27;
+      final radiusSq = radius * radius;
+      final localPixels = <int>[];
+      for (var i = 0; i < pixelCount; i++) {
+        final dx = pixelX[i] - centreX;
+        final dy = pixelY[i] - centreY;
+        if (dx * dx + dy * dy <= radiusSq) localPixels.add(i);
+      }
+      if (localPixels.length >= math.max(200, (pixelCount * 0.12).round())) {
+        fitAxis(pixelX, pixelY, localPixels);
+      } else {
+        fitAxis(axisX, axisY, null);
+      }
+    } else {
+      fitAxis(axisX, axisY, null);
+    }
     var prof = profileAxis();
     var positive = <double>[];
     for (final value in prof.thickness) {
@@ -669,25 +692,41 @@ class KeyImagePreprocessor implements ImagePreprocessor {
       return null;
     }
 
-    // Second axis pass excluding thin stray bins (background edges, keyring
-    // fragments): they are much thinner than the blade shaft.
-    final shaftGuess = math.max(4.0, quantile(positive, 0.25));
-    final minKeepThickness = math.max(2.5, shaftGuess * 0.35);
-    final trimmed = Uint8List(bins);
-    for (var b = 0; b < bins; b++) {
-      if (prof.thickness[b] >= minKeepThickness) trimmed[b] = 1;
-    }
-    final keep = <int>[];
-    for (var i = 0; i < axisCount; i++) {
-      final dx = axisX[i] - cX;
-      final dy = axisY[i] - cY;
-      final u = dx * dirX + dy * dirY;
-      final bin = ((u - minU) / spanU * (bins - 1)).round().clamp(0, bins - 1);
-      if (trimmed[bin] != 0) keep.add(i);
-    }
-    if (keep.length >= math.max(200, (axisCount * 0.5).round())) {
-      fitAxis(keep);
-      prof = profileAxis();
+    // On a colour-built mask (crisp patterned backgrounds, synthetic keys)
+    // drop thin stray outline bins from the axis fit. Focus-built masks were
+    // fitted locally around the crosshair already, which is immune to the
+    // thick hand/bow or detached bow lobes; refitting them on width-selected
+    // solid pixels would pull the axis towards an asymmetric bow lobe.
+    if (!focusSegmented) {
+      final shaftGuess = math.max(4.0, quantile(positive, 0.25));
+      final minKeepThickness = math.max(2.5, shaftGuess * 0.35);
+      final trimmed = Uint8List(bins);
+      for (var b = 0; b < bins; b++) {
+        if (prof.thickness[b] >= minKeepThickness) trimmed[b] = 1;
+      }
+      final keep = <int>[];
+      for (var i = 0; i < axisCount; i++) {
+        final dx = axisX[i] - cX;
+        final dy = axisY[i] - cY;
+        final u = dx * dirX + dy * dirY;
+        final bin = ((u - minU) / spanU * (bins - 1)).round().clamp(
+          0,
+          bins - 1,
+        );
+        if (trimmed[bin] != 0) keep.add(i);
+      }
+      if (keep.length >= math.max(200, (axisCount * 0.5).round())) {
+        fitAxis(axisX, axisY, keep);
+        prof = profileAxis();
+        positive = <double>[];
+        for (final value in prof.thickness) {
+          if (value > 0) positive.add(value);
+        }
+        if (positive.length < 4) {
+          reject('noProfile', 'bins=${positive.length}');
+          return null;
+        }
+      }
     }
     final thickness = prof.thickness;
     final runCentreV = prof.centreV;
