@@ -280,7 +280,7 @@ class _ReferencePhotoViewerScreenState
             child: Text(
               _tab == 1
                   ? s.t(
-                      'Geometría derivada del descriptor de referencia guardado (tramo central de dientes, el mismo que usa la comparación). Línea tenue = puntos originales · Línea sólida = vista suavizada. La comparación usa el perfil original.',
+                      'Geometría derivada del descriptor de referencia guardado. Línea tenue = puntos originales · Línea sólida = vista suavizada. La comparación usa el perfil original.',
                     )
                   : _tab == 2
                   ? s.t(

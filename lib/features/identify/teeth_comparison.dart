@@ -125,37 +125,6 @@ List<TeethOverlaySample?> smoothTeethOverlaySamples(
   return output;
 }
 
-/// Keeps the central teeth band (1/6..5/6 of the columns) used for scoring
-/// and re-indexes it from 0. The tip point and the shoulder/head flare live
-/// outside this band; drawing them made the blade look like a wedge with
-/// perspective distortion even when the teeth matched.
-List<TeethOverlaySample?> cropTeethOverlayBand(
-  List<TeethOverlaySample?> samples,
-) {
-  final n = samples.length;
-  if (n < 48) return samples;
-  final start = (n / 6).floor().clamp(0, n - 2);
-  final end = (n * 5 / 6).ceil().clamp(start + 2, n);
-  final output = <TeethOverlaySample?>[];
-  for (var i = start; i < end; i++) {
-    final s = samples[i];
-    if (s == null) {
-      output.add(null);
-    } else {
-      output.add(
-        TeethOverlaySample(
-          column: output.length,
-          queryTop: s.queryTop,
-          queryBottom: s.queryBottom,
-          referenceTop: s.referenceTop,
-          referenceBottom: s.referenceBottom,
-        ),
-      );
-    }
-  }
-  return output;
-}
-
 /// Removes the slow quadratic drift (perspective/curvature residual) from
 /// each drawn edge curve. Display only: matching keeps using the raw
 /// descriptor, but the diagram then shows parallel blade edges with the tooth
@@ -168,6 +137,18 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
       if (samples[i] != null) i,
   ];
   if (valid.length < 12) return samples;
+  // Fit the slow baseline only on the blade body (excluding the tip and the
+  // shoulder ends), then extrapolate it so those real end shapes stay
+  // visible instead of being absorbed into the baseline.
+  final first = valid.first;
+  final last = valid.last;
+  final span = last - first;
+  final fitStart = first + (span * 0.14).round();
+  final fitEnd = last - (span * 0.14).round();
+  final fitIndices = valid
+      .where((i) => i >= fitStart && i <= fitEnd)
+      .toList(growable: false);
+  final fitValid = fitIndices.length >= 12 ? fitIndices : valid;
   const degree = 4;
   const terms = degree + 1;
   final half = (samples.length - 1) / 2.0;
@@ -178,7 +159,7 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
       (_) => List<double>.filled(terms + 1, 0.0),
     );
     final powers = List<double>.filled(2 * degree + 1, 0.0);
-    for (final i in valid) {
+    for (final i in fitValid) {
       final x = xs(i);
       final y = valueAt(i);
       var xp = 1.0;
@@ -359,7 +340,7 @@ class _TeethComparisonPainter extends CustomPainter {
       alignScanToReference: alignScanToReference,
     );
     final samples = flattenTeethOverlayBaseline(
-      cropTeethOverlayBand(smoothTeethOverlaySamples(rawSamples)),
+      smoothTeethOverlaySamples(rawSamples),
     );
     final displayColumns = samples.length;
     if (displayColumns < 2) return;
@@ -600,11 +581,9 @@ class _TeethProfilePainter extends CustomPainter {
       alignScanToReference: true,
     );
     final samples = flattenTeethOverlayBaseline(
-      cropTeethOverlayBand(smoothTeethOverlaySamples(rawSamples)),
+      smoothTeethOverlaySamples(rawSamples),
     );
-    final flatRaw = flattenTeethOverlayBaseline(
-      cropTeethOverlayBand(rawSamples),
-    );
+    final flatRaw = flattenTeethOverlayBaseline(rawSamples);
     final displayColumns = samples.length;
     if (displayColumns < 2) return;
     final magnitudes = <double>[];
