@@ -209,6 +209,10 @@ class _EnrollScreenState extends State<EnrollScreen> {
       capture.embedding,
       thumbnailJpeg: capture.thumbnailJpeg,
       diagnosticJpeg: capture.diagnosticJpeg,
+      originalJpeg: capture.originalJpeg,
+      originalWidth: capture.originalWidth,
+      originalHeight: capture.originalHeight,
+      captureRegion: capture.captureRegion,
     );
     final count = _controller.sampleCount;
     _log(
@@ -278,6 +282,10 @@ class _EnrollScreenState extends State<EnrollScreen> {
           capture.embedding,
           thumbnailJpeg: capture.thumbnailJpeg,
           diagnosticJpeg: capture.diagnosticJpeg,
+          originalJpeg: capture.originalJpeg,
+          originalWidth: capture.originalWidth,
+          originalHeight: capture.originalHeight,
+          captureRegion: capture.captureRegion,
           force: true,
         );
         if (forced) {
@@ -434,7 +442,15 @@ class _EnrollScreenState extends State<EnrollScreen> {
                         )
                       : null,
                   onCaptured: _handleCaptured,
-                  allowAutoCapture: false,
+                  allowAutoCapture: true,
+                  autoCaptureEnabled:
+                      widget.dependencies.settings?.autoCaptureEnabled ?? true,
+                  onAutoCaptureChanged: (bool value) {
+                    final settings = widget.dependencies.settings;
+                    if (settings != null) {
+                      unawaited(settings.setAutoCaptureEnabled(value));
+                    }
+                  },
                   captureAllowed: _controller.canCaptureMore,
                   active: !_showDetails,
                   sampleCount: _controller.sampleCount,

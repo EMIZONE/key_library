@@ -1,11 +1,15 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/diagnostics.dart';
+import '../../services/ml/teeth_profile_chart.dart';
 
 /// A difference at or above this fraction of the largest tooth depth is
 /// shaded in the comparison graphic. It is a display aid, not a match
@@ -75,54 +79,6 @@ List<TeethOverlaySample?> buildTeethOverlaySamples({
     );
   }
   return samples;
-}
-
-/// Display-only light smoothing. Matching continues to use the raw profile;
-/// this just removes pixel-level edge jitter from the drawn curves.
-List<TeethOverlaySample?> smoothTeethOverlaySamples(
-  List<TeethOverlaySample?> samples, {
-  int radius = 2,
-}) {
-  if (radius <= 0) return samples;
-  final output = List<TeethOverlaySample?>.filled(samples.length, null);
-  var start = 0;
-  while (start < samples.length) {
-    if (samples[start] == null) {
-      start++;
-      continue;
-    }
-    var end = start;
-    while (end + 1 < samples.length && samples[end + 1] != null) {
-      end++;
-    }
-    for (var i = start; i <= end; i++) {
-      var weightSum = 0.0;
-      var queryTop = 0.0;
-      var queryBottom = 0.0;
-      var referenceTop = 0.0;
-      var referenceBottom = 0.0;
-      for (var offset = -radius; offset <= radius; offset++) {
-        final index = (i + offset).clamp(start, end);
-        final weight = (radius + 1 - offset.abs()).toDouble();
-        final sample = samples[index]!;
-        weightSum += weight;
-        queryTop += sample.queryTop * weight;
-        queryBottom += sample.queryBottom * weight;
-        referenceTop += sample.referenceTop * weight;
-        referenceBottom += sample.referenceBottom * weight;
-      }
-      final original = samples[i]!;
-      output[i] = TeethOverlaySample(
-        column: original.column,
-        queryTop: queryTop / weightSum,
-        queryBottom: queryBottom / weightSum,
-        referenceTop: referenceTop / weightSum,
-        referenceBottom: referenceBottom / weightSum,
-      );
-    }
-    start = end + 1;
-  }
-  return output;
 }
 
 const double _overlayEndFade = 0.14;
@@ -325,6 +281,93 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
   return output;
 }
 
+/// Renders the aligned scan/reference comparison as a lossless PNG at 2x.
+Future<Uint8List> renderTeethComparisonChartPng({
+  required TeethProfile query,
+  required TeethProfile reference,
+  required TeethAlignment alignment,
+  bool alignScanToReference = true,
+  int width = 1600,
+  int height = 600,
+}) async {
+  final samples = buildTeethOverlaySamples(
+    query: query,
+    reference: reference,
+    alignment: alignment,
+    alignScanToReference: alignScanToReference,
+  );
+  final depthUnit = teethOverlayDepthUnit(samples);
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  final size = Size(width.toDouble(), height.toDouble());
+  canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFF4F4F6));
+  final geometry = TeethChartGeometry(
+    columns: samples.length,
+    depthUnit: depthUnit,
+    size: size,
+  );
+  if (geometry.isUsable) {
+    final scale = math.max(1.0, width / 800.0);
+    final queryTop = <double?>[for (final s in samples) s?.queryTop];
+    final queryBottom = <double?>[for (final s in samples) s?.queryBottom];
+    final referenceTop = <double?>[for (final s in samples) s?.referenceTop];
+    final refBottom = <double?>[for (final s in samples) s?.referenceBottom];
+    canvas.drawLine(
+      Offset(geometry.xAt(0), geometry.midY),
+      Offset(geometry.xAt(samples.length - 1), geometry.midY),
+      Paint()
+        ..color = const Color(0x33000000)
+        ..strokeWidth = 1.0 * scale,
+    );
+    canvas.drawPath(
+      geometry.buildFillPath(queryTop, queryBottom),
+      Paint()..color = _queryColor.withValues(alpha: 0.12),
+    );
+    canvas.drawPath(
+      geometry.buildFillPath(referenceTop, refBottom),
+      Paint()..color = _referenceColor.withValues(alpha: 0.10),
+    );
+    final queryPaint = Paint()
+      ..color = _queryColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6 * scale
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 10.0;
+    canvas.drawPath(
+      geometry.buildEdgePath(queryTop, bottom: false),
+      queryPaint,
+    );
+    canvas.drawPath(
+      geometry.buildEdgePath(queryBottom, bottom: true),
+      queryPaint,
+    );
+    final referencePaint = Paint()
+      ..color = _referenceColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6 * scale
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 10.0;
+    canvas.drawPath(
+      geometry.buildEdgePath(referenceTop, bottom: false),
+      referencePaint,
+    );
+    canvas.drawPath(
+      geometry.buildEdgePath(refBottom, bottom: true),
+      referencePaint,
+    );
+  }
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, height);
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw StateError('PNG encoding failed.');
+    return data.buffer.asUint8List();
+  } finally {
+    image.dispose();
+    picture.dispose();
+  }
+}
+
 /// Robust vertical reference taken from the central 10-90 % of the profile
 /// (tip and shoulder excluded), so end flares neither inflate nor shrink the
 /// drawn teeth.
@@ -371,8 +414,9 @@ class _PreparedOverlay {
 }
 
 _PreparedOverlay _prepareOverlay(List<TeethOverlaySample?> rawSamples) {
-  final samples = flattenTeethOverlayBaseline(rawSamples);
-  return _PreparedOverlay(samples, teethOverlayDepthUnit(samples));
+  // Draw the raw stored contour exactly as matching uses it: no smoothing and
+  // no polynomial baseline flattening that could distort the displayed shape.
+  return _PreparedOverlay(rawSamples, teethOverlayDepthUnit(rawSamples));
 }
 
 /// Overlays a scanned teeth profile with one aligned saved reference.
@@ -487,36 +531,41 @@ class _TeethComparisonPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const padding = EdgeInsets.fromLTRB(10, 12, 10, 12);
     final displayColumns = samples.length;
-    final plotWidth = size.width - padding.horizontal;
-    final plotHeight = size.height - padding.vertical;
-    if (displayColumns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
-    final left = padding.left;
-    final top = padding.top;
-    final midY = top + plotHeight / 2.0;
+    final geometry = TeethChartGeometry(
+      columns: displayColumns,
+      depthUnit: depthUnit,
+      size: size,
+    );
+    if (!geometry.isUsable) return;
 
-    // Stylised blade body with inward depth, shared by every curve.
-    final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.095;
-    final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
+    final queryTop = <double?>[for (final s in samples) s?.queryTop];
+    final queryBottom = <double?>[for (final s in samples) s?.queryBottom];
+    final referenceTop = <double?>[for (final s in samples) s?.referenceTop];
+    final referenceBottom = <double?>[
+      for (final s in samples) s?.referenceBottom,
+    ];
 
-    double xAt(int column) =>
-        left + (column / (displayColumns - 1)) * plotWidth;
-    double clampDepth(double depth) =>
-        depth.clamp(-maxRepresented, maxRepresented).toDouble();
-    double yTop(double depth) =>
-        midY - bodyHalf + (clampDepth(depth) / depthUnit) * depthAmplitude;
-    double yBottom(double depth) =>
-        midY + bodyHalf - (clampDepth(depth) / depthUnit) * depthAmplitude;
-
-    final centerGuide = Paint()
-      ..color = guideColor
-      ..strokeWidth = 1.0;
     canvas.drawLine(
-      Offset(left, midY),
-      Offset(left + plotWidth, midY),
-      centerGuide,
+      Offset(geometry.xAt(0), geometry.midY),
+      Offset(geometry.xAt(displayColumns - 1), geometry.midY),
+      Paint()
+        ..color = guideColor
+        ..strokeWidth = 1.0,
+    );
+
+    // Filled silhouettes at the same uniform scale as the stored contour.
+    canvas.drawPath(
+      geometry.buildFillPath(queryTop, queryBottom),
+      Paint()
+        ..color = _queryColor.withValues(alpha: 0.12)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      geometry.buildFillPath(referenceTop, referenceBottom),
+      Paint()
+        ..color = _referenceColor.withValues(alpha: 0.10)
+        ..style = PaintingStyle.fill,
     );
 
     // Shade the largest differences between the aligned curves.
@@ -537,8 +586,8 @@ class _TeethComparisonPainter extends CustomPainter {
           (queryB - referenceB).abs() < mismatchThreshold) {
         return;
       }
-      final xa = xAt(a.column);
-      final xb = xAt(b.column);
+      final xa = geometry.xAt(a.column);
+      final xb = geometry.xAt(b.column);
       final band = Path()
         ..moveTo(xa, yAt(queryA))
         ..lineTo(xa, yAt(referenceA))
@@ -559,7 +608,7 @@ class _TeethComparisonPainter extends CustomPainter {
         queryB: b.queryTop,
         referenceA: a.referenceTop,
         referenceB: b.referenceTop,
-        yAt: yTop,
+        yAt: geometry.yTop,
       );
       shadeDifference(
         a: a,
@@ -568,31 +617,8 @@ class _TeethComparisonPainter extends CustomPainter {
         queryB: b.queryBottom,
         referenceA: a.referenceBottom,
         referenceB: b.referenceBottom,
-        yAt: yBottom,
+        yAt: geometry.yBottom,
       );
-    }
-
-    Path edgePath(
-      double Function(TeethOverlaySample) value,
-      double Function(double) yAt,
-    ) {
-      final path = Path();
-      var hasPrevious = false;
-      for (final sample in samples) {
-        if (sample == null) {
-          hasPrevious = false;
-          continue;
-        }
-        final x = xAt(sample.column);
-        final y = yAt(value(sample));
-        if (hasPrevious) {
-          path.lineTo(x, y);
-        } else {
-          path.moveTo(x, y);
-          hasPrevious = true;
-        }
-      }
-      return path;
     }
 
     final queryPaint = Paint()
@@ -602,9 +628,12 @@ class _TeethComparisonPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.miter
       ..strokeMiterLimit = 10.0
       ..strokeCap = StrokeCap.butt;
-    canvas.drawPath(edgePath((sample) => sample.queryTop, yTop), queryPaint);
     canvas.drawPath(
-      edgePath((sample) => sample.queryBottom, yBottom),
+      geometry.buildEdgePath(queryTop, bottom: false),
+      queryPaint,
+    );
+    canvas.drawPath(
+      geometry.buildEdgePath(queryBottom, bottom: true),
       queryPaint,
     );
 
@@ -617,12 +646,12 @@ class _TeethComparisonPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt;
     _drawDashed(
       canvas,
-      edgePath((sample) => sample.referenceTop, yTop),
+      geometry.buildEdgePath(referenceTop, bottom: false),
       referencePaint,
     );
     _drawDashed(
       canvas,
-      edgePath((sample) => sample.referenceBottom, yBottom),
+      geometry.buildEdgePath(referenceBottom, bottom: true),
       referencePaint,
     );
   }
@@ -730,57 +759,30 @@ class _TeethProfilePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const padding = EdgeInsets.fromLTRB(10, 12, 10, 12);
     final displayColumns = samples.length;
-    final plotWidth = size.width - padding.horizontal;
-    final plotHeight = size.height - padding.vertical;
-    if (displayColumns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
-    final left = padding.left;
-    final top = padding.top;
-    final midY = top + plotHeight / 2.0;
-    final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.095;
-    final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
-    double xAt(int column) =>
-        left + (column / (displayColumns - 1)) * plotWidth;
-    double clampDepth(double depth) =>
-        depth.clamp(-maxRepresented, maxRepresented).toDouble();
-    double yTop(double depth) =>
-        midY - bodyHalf + (clampDepth(depth) / depthUnit) * depthAmplitude;
-    double yBottom(double depth) =>
-        midY + bodyHalf - (clampDepth(depth) / depthUnit) * depthAmplitude;
+    final geometry = TeethChartGeometry(
+      columns: displayColumns,
+      depthUnit: depthUnit,
+      size: size,
+    );
+    if (!geometry.isUsable) return;
+    final tops = <double?>[for (final s in samples) s?.queryTop];
+    final bottoms = <double?>[for (final s in samples) s?.queryBottom];
 
     canvas.drawLine(
-      Offset(left, midY),
-      Offset(left + plotWidth, midY),
+      Offset(geometry.xAt(0), geometry.midY),
+      Offset(geometry.xAt(displayColumns - 1), geometry.midY),
       Paint()
         ..color = guideColor
         ..strokeWidth = 1.0,
     );
 
-    Path buildPath(
-      List<TeethOverlaySample?> source,
-      double Function(TeethOverlaySample) value,
-      double Function(double) yAt,
-    ) {
-      final path = Path();
-      var hasPrevious = false;
-      for (final sample in source) {
-        if (sample == null) {
-          hasPrevious = false;
-          continue;
-        }
-        final x = xAt(sample.column);
-        final y = yAt(value(sample));
-        if (hasPrevious) {
-          path.lineTo(x, y);
-        } else {
-          path.moveTo(x, y);
-          hasPrevious = true;
-        }
-      }
-      return path;
-    }
+    canvas.drawPath(
+      geometry.buildFillPath(tops, bottoms),
+      Paint()
+        ..color = _queryColor.withValues(alpha: 0.14)
+        ..style = PaintingStyle.fill,
+    );
 
     final linePaint = Paint()
       ..color = _queryColor
@@ -789,14 +791,8 @@ class _TeethProfilePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.miter
       ..strokeMiterLimit = 10.0
       ..strokeCap = StrokeCap.butt;
-    canvas.drawPath(
-      buildPath(samples, (sample) => sample.queryTop, yTop),
-      linePaint,
-    );
-    canvas.drawPath(
-      buildPath(samples, (sample) => sample.queryBottom, yBottom),
-      linePaint,
-    );
+    canvas.drawPath(geometry.buildEdgePath(tops, bottom: false), linePaint);
+    canvas.drawPath(geometry.buildEdgePath(bottoms, bottom: true), linePaint);
   }
 
   @override
@@ -959,6 +955,31 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
     }
   }
 
+  Future<void> _saveComparisonImage(ReferenceEvidence selected) async {
+    final s = AppStrings.of(context);
+    try {
+      final bytes = await renderTeethComparisonChartPng(
+        query: widget.query,
+        reference: selected.profile!,
+        alignment: selected.alignment,
+        alignScanToReference: !_showOriginalScan,
+      );
+      final now = DateTime.now();
+      final name = 'perfil_comparacion_${now.millisecondsSinceEpoch}.png';
+      await FilePicker.saveFile(
+        dialogTitle: s.t('Guardar imagen de la gráfica'),
+        fileName: name,
+        mimeType: 'image/png',
+        bytes: bytes,
+      );
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(s.t('No se pudo guardar la imagen.'))),
+      );
+    }
+  }
+
   void _resetSelection() {
     _available = widget.evidence.references
         .where(
@@ -1005,7 +1026,7 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
         'flipped=${selected.alignment.flipped} '
         'reversed=${selected.alignment.reversed} '
         'alignScanToReference=${!_showOriginalScan} '
-        'displaySmoothed=true',
+        'displaySmoothed=false',
       );
     }
     final labels = selected.alignment.labels;
@@ -1110,25 +1131,31 @@ class _TeethComparisonDetailsState extends State<TeethComparisonDetails> {
         const SizedBox(height: 6),
         Text(
           s.t(
-            'Vista ligeramente suavizada · Escala vertical exagerada · Solo geometría, no es una foto',
+            'Contorno completo sin suavizar · Proporciones reales · Solo geometría, no es una foto',
           ),
           key: const ValueKey<String>('teeth-comparison-note'),
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        if (widget.onExpand != null) ...<Widget>[
-          const SizedBox(height: 2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const ValueKey<String>('enlarge-teeth-comparison'),
-              onPressed: widget.onExpand,
-              icon: const Icon(Icons.zoom_in, size: 18),
-              label: Text(s.t('Ampliar')),
+        Wrap(
+          spacing: 4,
+          children: <Widget>[
+            TextButton.icon(
+              key: const ValueKey<String>('save-teeth-comparison-image'),
+              onPressed: () => _saveComparisonImage(selected),
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: Text(s.t('Guardar imagen')),
             ),
-          ),
-        ],
+            if (widget.onExpand != null)
+              TextButton.icon(
+                key: const ValueKey<String>('enlarge-teeth-comparison'),
+                onPressed: widget.onExpand,
+                icon: const Icon(Icons.zoom_in, size: 18),
+                label: Text(s.t('Ampliar')),
+              ),
+          ],
+        ),
       ],
     );
   }

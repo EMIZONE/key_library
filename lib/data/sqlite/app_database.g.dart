@@ -2478,6 +2478,498 @@ class KeyReferencePhotosCompanion
   }
 }
 
+class $KeyReferenceOriginalsTable extends KeyReferenceOriginals
+    with TableInfo<$KeyReferenceOriginalsTable, KeyReferenceOriginalRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KeyReferenceOriginalsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _profileIdMeta = const VerificationMeta(
+    'profileId',
+  );
+  @override
+  late final GeneratedColumn<int> profileId = GeneratedColumn<int>(
+    'profile_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES key_profiles (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sampleIndexMeta = const VerificationMeta(
+    'sampleIndex',
+  );
+  @override
+  late final GeneratedColumn<int> sampleIndex = GeneratedColumn<int>(
+    'sample_index',
+    aliasedName,
+    false,
+    check: () => const CustomExpression<bool>('sample_index BETWEEN 0 AND 4'),
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _jpegMeta = const VerificationMeta('jpeg');
+  @override
+  late final GeneratedColumn<Uint8List> jpeg = GeneratedColumn<Uint8List>(
+    'jpeg',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _widthMeta = const VerificationMeta('width');
+  @override
+  late final GeneratedColumn<int> width = GeneratedColumn<int>(
+    'width',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _heightMeta = const VerificationMeta('height');
+  @override
+  late final GeneratedColumn<int> height = GeneratedColumn<int>(
+    'height',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _captureRegionMeta = const VerificationMeta(
+    'captureRegion',
+  );
+  @override
+  late final GeneratedColumn<String> captureRegion = GeneratedColumn<String>(
+    'capture_region',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    profileId,
+    sampleIndex,
+    jpeg,
+    width,
+    height,
+    captureRegion,
+    createdAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'key_reference_originals';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KeyReferenceOriginalRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('profile_id')) {
+      context.handle(
+        _profileIdMeta,
+        profileId.isAcceptableOrUnknown(data['profile_id']!, _profileIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_profileIdMeta);
+    }
+    if (data.containsKey('sample_index')) {
+      context.handle(
+        _sampleIndexMeta,
+        sampleIndex.isAcceptableOrUnknown(
+          data['sample_index']!,
+          _sampleIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sampleIndexMeta);
+    }
+    if (data.containsKey('jpeg')) {
+      context.handle(
+        _jpegMeta,
+        jpeg.isAcceptableOrUnknown(data['jpeg']!, _jpegMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_jpegMeta);
+    }
+    if (data.containsKey('width')) {
+      context.handle(
+        _widthMeta,
+        width.isAcceptableOrUnknown(data['width']!, _widthMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_widthMeta);
+    }
+    if (data.containsKey('height')) {
+      context.handle(
+        _heightMeta,
+        height.isAcceptableOrUnknown(data['height']!, _heightMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_heightMeta);
+    }
+    if (data.containsKey('capture_region')) {
+      context.handle(
+        _captureRegionMeta,
+        captureRegion.isAcceptableOrUnknown(
+          data['capture_region']!,
+          _captureRegionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {profileId, sampleIndex};
+  @override
+  KeyReferenceOriginalRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KeyReferenceOriginalRow(
+      profileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}profile_id'],
+      )!,
+      sampleIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sample_index'],
+      )!,
+      jpeg: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}jpeg'],
+      )!,
+      width: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}width'],
+      )!,
+      height: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}height'],
+      )!,
+      captureRegion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}capture_region'],
+      ),
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $KeyReferenceOriginalsTable createAlias(String alias) {
+    return $KeyReferenceOriginalsTable(attachedDatabase, alias);
+  }
+}
+
+class KeyReferenceOriginalRow extends DataClass
+    implements Insertable<KeyReferenceOriginalRow> {
+  final int profileId;
+  final int sampleIndex;
+  final Uint8List jpeg;
+  final int width;
+  final int height;
+  final String? captureRegion;
+  final int createdAtMs;
+  const KeyReferenceOriginalRow({
+    required this.profileId,
+    required this.sampleIndex,
+    required this.jpeg,
+    required this.width,
+    required this.height,
+    this.captureRegion,
+    required this.createdAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['profile_id'] = Variable<int>(profileId);
+    map['sample_index'] = Variable<int>(sampleIndex);
+    map['jpeg'] = Variable<Uint8List>(jpeg);
+    map['width'] = Variable<int>(width);
+    map['height'] = Variable<int>(height);
+    if (!nullToAbsent || captureRegion != null) {
+      map['capture_region'] = Variable<String>(captureRegion);
+    }
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    return map;
+  }
+
+  KeyReferenceOriginalsCompanion toCompanion(bool nullToAbsent) {
+    return KeyReferenceOriginalsCompanion(
+      profileId: Value(profileId),
+      sampleIndex: Value(sampleIndex),
+      jpeg: Value(jpeg),
+      width: Value(width),
+      height: Value(height),
+      captureRegion: captureRegion == null && nullToAbsent
+          ? const Value.absent()
+          : Value(captureRegion),
+      createdAtMs: Value(createdAtMs),
+    );
+  }
+
+  factory KeyReferenceOriginalRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KeyReferenceOriginalRow(
+      profileId: serializer.fromJson<int>(json['profileId']),
+      sampleIndex: serializer.fromJson<int>(json['sampleIndex']),
+      jpeg: serializer.fromJson<Uint8List>(json['jpeg']),
+      width: serializer.fromJson<int>(json['width']),
+      height: serializer.fromJson<int>(json['height']),
+      captureRegion: serializer.fromJson<String?>(json['captureRegion']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'profileId': serializer.toJson<int>(profileId),
+      'sampleIndex': serializer.toJson<int>(sampleIndex),
+      'jpeg': serializer.toJson<Uint8List>(jpeg),
+      'width': serializer.toJson<int>(width),
+      'height': serializer.toJson<int>(height),
+      'captureRegion': serializer.toJson<String?>(captureRegion),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+    };
+  }
+
+  KeyReferenceOriginalRow copyWith({
+    int? profileId,
+    int? sampleIndex,
+    Uint8List? jpeg,
+    int? width,
+    int? height,
+    Value<String?> captureRegion = const Value.absent(),
+    int? createdAtMs,
+  }) => KeyReferenceOriginalRow(
+    profileId: profileId ?? this.profileId,
+    sampleIndex: sampleIndex ?? this.sampleIndex,
+    jpeg: jpeg ?? this.jpeg,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    captureRegion: captureRegion.present
+        ? captureRegion.value
+        : this.captureRegion,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+  );
+  KeyReferenceOriginalRow copyWithCompanion(
+    KeyReferenceOriginalsCompanion data,
+  ) {
+    return KeyReferenceOriginalRow(
+      profileId: data.profileId.present ? data.profileId.value : this.profileId,
+      sampleIndex: data.sampleIndex.present
+          ? data.sampleIndex.value
+          : this.sampleIndex,
+      jpeg: data.jpeg.present ? data.jpeg.value : this.jpeg,
+      width: data.width.present ? data.width.value : this.width,
+      height: data.height.present ? data.height.value : this.height,
+      captureRegion: data.captureRegion.present
+          ? data.captureRegion.value
+          : this.captureRegion,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeyReferenceOriginalRow(')
+          ..write('profileId: $profileId, ')
+          ..write('sampleIndex: $sampleIndex, ')
+          ..write('jpeg: $jpeg, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('captureRegion: $captureRegion, ')
+          ..write('createdAtMs: $createdAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    profileId,
+    sampleIndex,
+    $driftBlobEquality.hash(jpeg),
+    width,
+    height,
+    captureRegion,
+    createdAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KeyReferenceOriginalRow &&
+          other.profileId == this.profileId &&
+          other.sampleIndex == this.sampleIndex &&
+          $driftBlobEquality.equals(other.jpeg, this.jpeg) &&
+          other.width == this.width &&
+          other.height == this.height &&
+          other.captureRegion == this.captureRegion &&
+          other.createdAtMs == this.createdAtMs);
+}
+
+class KeyReferenceOriginalsCompanion
+    extends UpdateCompanion<KeyReferenceOriginalRow> {
+  final Value<int> profileId;
+  final Value<int> sampleIndex;
+  final Value<Uint8List> jpeg;
+  final Value<int> width;
+  final Value<int> height;
+  final Value<String?> captureRegion;
+  final Value<int> createdAtMs;
+  final Value<int> rowid;
+  const KeyReferenceOriginalsCompanion({
+    this.profileId = const Value.absent(),
+    this.sampleIndex = const Value.absent(),
+    this.jpeg = const Value.absent(),
+    this.width = const Value.absent(),
+    this.height = const Value.absent(),
+    this.captureRegion = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  KeyReferenceOriginalsCompanion.insert({
+    required int profileId,
+    required int sampleIndex,
+    required Uint8List jpeg,
+    required int width,
+    required int height,
+    this.captureRegion = const Value.absent(),
+    required int createdAtMs,
+    this.rowid = const Value.absent(),
+  }) : profileId = Value(profileId),
+       sampleIndex = Value(sampleIndex),
+       jpeg = Value(jpeg),
+       width = Value(width),
+       height = Value(height),
+       createdAtMs = Value(createdAtMs);
+  static Insertable<KeyReferenceOriginalRow> custom({
+    Expression<int>? profileId,
+    Expression<int>? sampleIndex,
+    Expression<Uint8List>? jpeg,
+    Expression<int>? width,
+    Expression<int>? height,
+    Expression<String>? captureRegion,
+    Expression<int>? createdAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (profileId != null) 'profile_id': profileId,
+      if (sampleIndex != null) 'sample_index': sampleIndex,
+      if (jpeg != null) 'jpeg': jpeg,
+      if (width != null) 'width': width,
+      if (height != null) 'height': height,
+      if (captureRegion != null) 'capture_region': captureRegion,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  KeyReferenceOriginalsCompanion copyWith({
+    Value<int>? profileId,
+    Value<int>? sampleIndex,
+    Value<Uint8List>? jpeg,
+    Value<int>? width,
+    Value<int>? height,
+    Value<String?>? captureRegion,
+    Value<int>? createdAtMs,
+    Value<int>? rowid,
+  }) {
+    return KeyReferenceOriginalsCompanion(
+      profileId: profileId ?? this.profileId,
+      sampleIndex: sampleIndex ?? this.sampleIndex,
+      jpeg: jpeg ?? this.jpeg,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      captureRegion: captureRegion ?? this.captureRegion,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (profileId.present) {
+      map['profile_id'] = Variable<int>(profileId.value);
+    }
+    if (sampleIndex.present) {
+      map['sample_index'] = Variable<int>(sampleIndex.value);
+    }
+    if (jpeg.present) {
+      map['jpeg'] = Variable<Uint8List>(jpeg.value);
+    }
+    if (width.present) {
+      map['width'] = Variable<int>(width.value);
+    }
+    if (height.present) {
+      map['height'] = Variable<int>(height.value);
+    }
+    if (captureRegion.present) {
+      map['capture_region'] = Variable<String>(captureRegion.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeyReferenceOriginalsCompanion(')
+          ..write('profileId: $profileId, ')
+          ..write('sampleIndex: $sampleIndex, ')
+          ..write('jpeg: $jpeg, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('captureRegion: $captureRegion, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $KeyringsTable extends Keyrings
     with TableInfo<$KeyringsTable, KeyringRow> {
   @override
@@ -3336,6 +3828,8 @@ abstract class _$KeyLibraryDatabase extends GeneratedDatabase {
       $ScanHistoryEntriesTable(this);
   late final $KeyReferencePhotosTable keyReferencePhotos =
       $KeyReferencePhotosTable(this);
+  late final $KeyReferenceOriginalsTable keyReferenceOriginals =
+      $KeyReferenceOriginalsTable(this);
   late final $KeyringsTable keyrings = $KeyringsTable(this);
   late final $KeyringMembersTable keyringMembers = $KeyringMembersTable(this);
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
@@ -3365,6 +3859,7 @@ abstract class _$KeyLibraryDatabase extends GeneratedDatabase {
     keyReferenceSamples,
     scanHistoryEntries,
     keyReferencePhotos,
+    keyReferenceOriginals,
     keyrings,
     keyringMembers,
     appSettings,
@@ -3402,6 +3897,13 @@ abstract class _$KeyLibraryDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('key_reference_photos', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'key_profiles',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('key_reference_originals', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -3532,6 +4034,31 @@ final class $$KeyProfilesTableReferences
 
     final cache = $_typedResult.readTableOrNull(
       _keyReferencePhotosRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $KeyReferenceOriginalsTable,
+    List<KeyReferenceOriginalRow>
+  >
+  _keyReferenceOriginalsRefsTable(_$KeyLibraryDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.keyReferenceOriginals,
+        aliasName: 'key_profiles__id__key_reference_originals__profile_id',
+      );
+
+  $$KeyReferenceOriginalsTableProcessedTableManager
+  get keyReferenceOriginalsRefs {
+    final manager = $$KeyReferenceOriginalsTableTableManager(
+      $_db,
+      $_db.keyReferenceOriginals,
+    ).filter((f) => f.profileId.id.sqlEquals($_itemColumn<int>('id')));
+
+    final cache = $_typedResult.readTableOrNull(
+      _keyReferenceOriginalsRefsTable($_db),
     );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
@@ -3704,6 +4231,32 @@ class $$KeyProfilesTableFilterComposer
                 $removeJoinBuilderFromRootComposer,
           ),
     );
+    return f(composer);
+  }
+
+  Expression<bool> keyReferenceOriginalsRefs(
+    Expression<bool> Function($$KeyReferenceOriginalsTableFilterComposer f) f,
+  ) {
+    final $$KeyReferenceOriginalsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.keyReferenceOriginals,
+          getReferencedColumn: (t) => t.profileId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$KeyReferenceOriginalsTableFilterComposer(
+                $db: $db,
+                $table: $db.keyReferenceOriginals,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
     return f(composer);
   }
 
@@ -3930,6 +4483,32 @@ class $$KeyProfilesTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> keyReferenceOriginalsRefs<T extends Object>(
+    Expression<T> Function($$KeyReferenceOriginalsTableAnnotationComposer a) f,
+  ) {
+    final $$KeyReferenceOriginalsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.keyReferenceOriginals,
+          getReferencedColumn: (t) => t.profileId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$KeyReferenceOriginalsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.keyReferenceOriginals,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
   Expression<T> keyringMembersRefs<T extends Object>(
     Expression<T> Function($$KeyringMembersTableAnnotationComposer a) f,
   ) {
@@ -3974,6 +4553,7 @@ class $$KeyProfilesTableTableManager
             bool keyReferenceSamplesRefs,
             bool scanHistoryEntriesRefs,
             bool keyReferencePhotosRefs,
+            bool keyReferenceOriginalsRefs,
             bool keyringMembersRefs,
           })
         > {
@@ -4044,6 +4624,7 @@ class $$KeyProfilesTableTableManager
                 keyReferenceSamplesRefs = false,
                 scanHistoryEntriesRefs = false,
                 keyReferencePhotosRefs = false,
+                keyReferenceOriginalsRefs = false,
                 keyringMembersRefs = false,
               }) {
                 return PrefetchHooks(
@@ -4053,6 +4634,7 @@ class $$KeyProfilesTableTableManager
                     if (keyReferenceSamplesRefs) db.keyReferenceSamples,
                     if (scanHistoryEntriesRefs) db.scanHistoryEntries,
                     if (keyReferencePhotosRefs) db.keyReferencePhotos,
+                    if (keyReferenceOriginalsRefs) db.keyReferenceOriginals,
                     if (keyringMembersRefs) db.keyringMembers,
                   ],
                   addJoins: null,
@@ -4138,6 +4720,26 @@ class $$KeyProfilesTableTableManager
                           referencedColumn: 'profile_id',
                           typedResults: items,
                         ),
+                      if (keyReferenceOriginalsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          KeyProfileRow,
+                          $KeyProfilesTable,
+                          KeyReferenceOriginalRow,
+                          $KeyReferenceOriginalsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$KeyProfilesTableReferences
+                              ._keyReferenceOriginalsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$KeyProfilesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).keyReferenceOriginalsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'profile_id',
+                          typedResults: items,
+                        ),
                       if (keyringMembersRefs)
                         await $_getPrefetchedDataByColumns<
                           KeyProfileRow,
@@ -4183,6 +4785,7 @@ typedef $$KeyProfilesTableProcessedTableManager =
         bool keyReferenceSamplesRefs,
         bool scanHistoryEntriesRefs,
         bool keyReferencePhotosRefs,
+        bool keyReferenceOriginalsRefs,
         bool keyringMembersRefs,
       })
     >;
@@ -5708,6 +6311,393 @@ typedef $$KeyReferencePhotosTableProcessedTableManager =
       KeyReferencePhotoRow,
       PrefetchHooks Function({bool profileId})
     >;
+typedef $$KeyReferenceOriginalsTableCreateCompanionBuilder =
+    KeyReferenceOriginalsCompanion Function({
+      required int profileId,
+      required int sampleIndex,
+      required Uint8List jpeg,
+      required int width,
+      required int height,
+      Value<String?> captureRegion,
+      required int createdAtMs,
+      Value<int> rowid,
+    });
+typedef $$KeyReferenceOriginalsTableUpdateCompanionBuilder =
+    KeyReferenceOriginalsCompanion Function({
+      Value<int> profileId,
+      Value<int> sampleIndex,
+      Value<Uint8List> jpeg,
+      Value<int> width,
+      Value<int> height,
+      Value<String?> captureRegion,
+      Value<int> createdAtMs,
+      Value<int> rowid,
+    });
+
+final class $$KeyReferenceOriginalsTableReferences
+    extends
+        BaseReferences<
+          _$KeyLibraryDatabase,
+          $KeyReferenceOriginalsTable,
+          KeyReferenceOriginalRow
+        > {
+  $$KeyReferenceOriginalsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $KeyProfilesTable _profileIdTable(_$KeyLibraryDatabase db) => db
+      .keyProfiles
+      .createAlias('key_reference_originals__profile_id__key_profiles__id');
+
+  $$KeyProfilesTableProcessedTableManager get profileId {
+    final $_column = $_itemColumn<int>('profile_id')!;
+
+    final manager = $$KeyProfilesTableTableManager(
+      $_db,
+      $_db.keyProfiles,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_profileIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$KeyReferenceOriginalsTableFilterComposer
+    extends Composer<_$KeyLibraryDatabase, $KeyReferenceOriginalsTable> {
+  $$KeyReferenceOriginalsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get sampleIndex => $composableBuilder(
+    column: $table.sampleIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get jpeg => $composableBuilder(
+    column: $table.jpeg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get width => $composableBuilder(
+    column: $table.width,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get height => $composableBuilder(
+    column: $table.height,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get captureRegion => $composableBuilder(
+    column: $table.captureRegion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$KeyProfilesTableFilterComposer get profileId {
+    final $$KeyProfilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileId,
+      referencedTable: $db.keyProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$KeyProfilesTableFilterComposer(
+            $db: $db,
+            $table: $db.keyProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$KeyReferenceOriginalsTableOrderingComposer
+    extends Composer<_$KeyLibraryDatabase, $KeyReferenceOriginalsTable> {
+  $$KeyReferenceOriginalsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get sampleIndex => $composableBuilder(
+    column: $table.sampleIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get jpeg => $composableBuilder(
+    column: $table.jpeg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get width => $composableBuilder(
+    column: $table.width,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get height => $composableBuilder(
+    column: $table.height,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get captureRegion => $composableBuilder(
+    column: $table.captureRegion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$KeyProfilesTableOrderingComposer get profileId {
+    final $$KeyProfilesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileId,
+      referencedTable: $db.keyProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$KeyProfilesTableOrderingComposer(
+            $db: $db,
+            $table: $db.keyProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$KeyReferenceOriginalsTableAnnotationComposer
+    extends Composer<_$KeyLibraryDatabase, $KeyReferenceOriginalsTable> {
+  $$KeyReferenceOriginalsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get sampleIndex => $composableBuilder(
+    column: $table.sampleIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get jpeg =>
+      $composableBuilder(column: $table.jpeg, builder: (column) => column);
+
+  GeneratedColumn<int> get width =>
+      $composableBuilder(column: $table.width, builder: (column) => column);
+
+  GeneratedColumn<int> get height =>
+      $composableBuilder(column: $table.height, builder: (column) => column);
+
+  GeneratedColumn<String> get captureRegion => $composableBuilder(
+    column: $table.captureRegion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+
+  $$KeyProfilesTableAnnotationComposer get profileId {
+    final $$KeyProfilesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.profileId,
+      referencedTable: $db.keyProfiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$KeyProfilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.keyProfiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$KeyReferenceOriginalsTableTableManager
+    extends
+        RootTableManager<
+          _$KeyLibraryDatabase,
+          $KeyReferenceOriginalsTable,
+          KeyReferenceOriginalRow,
+          $$KeyReferenceOriginalsTableFilterComposer,
+          $$KeyReferenceOriginalsTableOrderingComposer,
+          $$KeyReferenceOriginalsTableAnnotationComposer,
+          $$KeyReferenceOriginalsTableCreateCompanionBuilder,
+          $$KeyReferenceOriginalsTableUpdateCompanionBuilder,
+          (KeyReferenceOriginalRow, $$KeyReferenceOriginalsTableReferences),
+          KeyReferenceOriginalRow,
+          PrefetchHooks Function({bool profileId})
+        > {
+  $$KeyReferenceOriginalsTableTableManager(
+    _$KeyLibraryDatabase db,
+    $KeyReferenceOriginalsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KeyReferenceOriginalsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$KeyReferenceOriginalsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$KeyReferenceOriginalsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> profileId = const Value.absent(),
+                Value<int> sampleIndex = const Value.absent(),
+                Value<Uint8List> jpeg = const Value.absent(),
+                Value<int> width = const Value.absent(),
+                Value<int> height = const Value.absent(),
+                Value<String?> captureRegion = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => KeyReferenceOriginalsCompanion(
+                profileId: profileId,
+                sampleIndex: sampleIndex,
+                jpeg: jpeg,
+                width: width,
+                height: height,
+                captureRegion: captureRegion,
+                createdAtMs: createdAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int profileId,
+                required int sampleIndex,
+                required Uint8List jpeg,
+                required int width,
+                required int height,
+                Value<String?> captureRegion = const Value.absent(),
+                required int createdAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => KeyReferenceOriginalsCompanion.insert(
+                profileId: profileId,
+                sampleIndex: sampleIndex,
+                jpeg: jpeg,
+                width: width,
+                height: height,
+                captureRegion: captureRegion,
+                createdAtMs: createdAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $KeyReferenceOriginalsTable,
+                    KeyReferenceOriginalRow
+                  >(table),
+                  $$KeyReferenceOriginalsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({profileId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (profileId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.profileId,
+                                referencedTable:
+                                    $$KeyReferenceOriginalsTableReferences
+                                        ._profileIdTable(db),
+                                referencedColumn:
+                                    $$KeyReferenceOriginalsTableReferences
+                                        ._profileIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$KeyReferenceOriginalsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$KeyLibraryDatabase,
+      $KeyReferenceOriginalsTable,
+      KeyReferenceOriginalRow,
+      $$KeyReferenceOriginalsTableFilterComposer,
+      $$KeyReferenceOriginalsTableOrderingComposer,
+      $$KeyReferenceOriginalsTableAnnotationComposer,
+      $$KeyReferenceOriginalsTableCreateCompanionBuilder,
+      $$KeyReferenceOriginalsTableUpdateCompanionBuilder,
+      (KeyReferenceOriginalRow, $$KeyReferenceOriginalsTableReferences),
+      KeyReferenceOriginalRow,
+      PrefetchHooks Function({bool profileId})
+    >;
 typedef $$KeyringsTableCreateCompanionBuilder =
     KeyringsCompanion Function({
       Value<int> id,
@@ -6559,6 +7549,8 @@ class $KeyLibraryDatabaseManager {
       $$ScanHistoryEntriesTableTableManager(_db, _db.scanHistoryEntries);
   $$KeyReferencePhotosTableTableManager get keyReferencePhotos =>
       $$KeyReferencePhotosTableTableManager(_db, _db.keyReferencePhotos);
+  $$KeyReferenceOriginalsTableTableManager get keyReferenceOriginals =>
+      $$KeyReferenceOriginalsTableTableManager(_db, _db.keyReferenceOriginals);
   $$KeyringsTableTableManager get keyrings =>
       $$KeyringsTableTableManager(_db, _db.keyrings);
   $$KeyringMembersTableTableManager get keyringMembers =>

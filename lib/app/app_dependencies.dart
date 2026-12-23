@@ -7,6 +7,7 @@ import '../../domain/ports/vector_scorer.dart';
 import '../../domain/use_cases/enroll_key.dart';
 import '../../domain/use_cases/identify_key.dart';
 import '../../services/ml/pipeline_config.dart';
+import '../../services/ml/pipeline_reprocess_service.dart';
 import '../../services/security/app_lock_service.dart';
 import 'settings_controller.dart';
 
@@ -27,6 +28,7 @@ class AppDependencies {
     this.dimpleExtractor,
     this.dimpleIdentifyKey,
     this.dimpleEnrollKey,
+    this.reprocessService,
   });
 
   final KeyProfileRepository repository;
@@ -46,6 +48,9 @@ class AppDependencies {
   final EmbeddingExtractor? dimpleExtractor;
   final IdentifyKey? dimpleIdentifyKey;
   final EnrollKey? dimpleEnrollKey;
+
+  /// Re-scans stored high-quality originals when the active pipeline changes.
+  final PipelineReprocessService? reprocessService;
 
   bool get hasDimplePipeline =>
       dimplePreprocessor != null &&

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:math' as math;
 
 import '../../domain/models/capture_quality.dart';
+import '../../domain/models/capture_region.dart';
 import '../../domain/models/enrollment_result.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
@@ -36,6 +37,10 @@ class EnrollController extends ChangeNotifier {
       _samples.add(List<double>.unmodifiable(sample));
       _sampleThumbnails.add(photo?.thumbnailJpeg);
       _sampleDiagnostics.add(photo?.diagnosticJpeg);
+      _sampleOriginals.add(null);
+      _sampleOriginalWidths.add(0);
+      _sampleOriginalHeights.add(0);
+      _sampleRegions.add(null);
       _samplePhotoCreatedAt.add(photo?.createdAtMs);
       _sampleForced.add(false);
     }
@@ -50,6 +55,10 @@ class EnrollController extends ChangeNotifier {
   final List<List<double>> _samples = <List<double>>[];
   final List<Uint8List?> _sampleThumbnails = <Uint8List?>[];
   final List<Uint8List?> _sampleDiagnostics = <Uint8List?>[];
+  final List<Uint8List?> _sampleOriginals = <Uint8List?>[];
+  final List<int> _sampleOriginalWidths = <int>[];
+  final List<int> _sampleOriginalHeights = <int>[];
+  final List<CaptureRegion?> _sampleRegions = <CaptureRegion?>[];
   final List<int?> _samplePhotoCreatedAt = <int?>[];
   final List<bool> _sampleForced = <bool>[];
   late final int _initialSampleCount;
@@ -122,6 +131,10 @@ class EnrollController extends ChangeNotifier {
     List<double> embedding, {
     Uint8List? thumbnailJpeg,
     Uint8List? diagnosticJpeg,
+    Uint8List? originalJpeg,
+    int? originalWidth,
+    int? originalHeight,
+    CaptureRegion? captureRegion,
     bool force = false,
   }) {
     if (_samples.length >= EnrollmentConfig.maximumSamples || _saving) {
@@ -234,6 +247,10 @@ class EnrollController extends ChangeNotifier {
     _samples.add(sample);
     _sampleThumbnails.add(thumbnailJpeg);
     _sampleDiagnostics.add(diagnosticJpeg);
+    _sampleOriginals.add(originalJpeg);
+    _sampleOriginalWidths.add(originalWidth ?? 0);
+    _sampleOriginalHeights.add(originalHeight ?? 0);
+    _sampleRegions.add(captureRegion);
     _samplePhotoCreatedAt.add(
       thumbnailJpeg == null
           ? null
@@ -256,6 +273,18 @@ class EnrollController extends ChangeNotifier {
     if (_sampleDiagnostics.length > _samples.length) {
       _sampleDiagnostics.removeLast();
     }
+    if (_sampleOriginals.length > _samples.length) {
+      _sampleOriginals.removeLast();
+    }
+    if (_sampleOriginalWidths.length > _samples.length) {
+      _sampleOriginalWidths.removeLast();
+    }
+    if (_sampleOriginalHeights.length > _samples.length) {
+      _sampleOriginalHeights.removeLast();
+    }
+    if (_sampleRegions.length > _samples.length) {
+      _sampleRegions.removeLast();
+    }
     if (_samplePhotoCreatedAt.length > _samples.length) {
       _samplePhotoCreatedAt.removeLast();
     }
@@ -274,6 +303,10 @@ class EnrollController extends ChangeNotifier {
     _samples.clear();
     _sampleThumbnails.clear();
     _sampleDiagnostics.clear();
+    _sampleOriginals.clear();
+    _sampleOriginalWidths.clear();
+    _sampleOriginalHeights.clear();
+    _sampleRegions.clear();
     _samplePhotoCreatedAt.clear();
     _sampleForced.clear();
     _message = null;
@@ -299,6 +332,27 @@ class EnrollController extends ChangeNotifier {
         _initialSampleCount,
         _sampleDiagnostics.length,
       );
+    }
+    if (_sampleOriginals.length > _initialSampleCount) {
+      _sampleOriginals.removeRange(
+        _initialSampleCount,
+        _sampleOriginals.length,
+      );
+    }
+    if (_sampleOriginalWidths.length > _initialSampleCount) {
+      _sampleOriginalWidths.removeRange(
+        _initialSampleCount,
+        _sampleOriginalWidths.length,
+      );
+    }
+    if (_sampleOriginalHeights.length > _initialSampleCount) {
+      _sampleOriginalHeights.removeRange(
+        _initialSampleCount,
+        _sampleOriginalHeights.length,
+      );
+    }
+    if (_sampleRegions.length > _initialSampleCount) {
+      _sampleRegions.removeRange(_initialSampleCount, _sampleRegions.length);
     }
     if (_samplePhotoCreatedAt.length > _initialSampleCount) {
       _samplePhotoCreatedAt.removeRange(
@@ -380,11 +434,31 @@ class EnrollController extends ChangeNotifier {
           ),
         );
       }
+      final originals = <ReferenceOriginalData>[];
+      for (var i = 0; i < _samples.length; i++) {
+        final bytes = i < _sampleOriginals.length ? _sampleOriginals[i] : null;
+        if (bytes == null) continue;
+        originals.add(
+          ReferenceOriginalData(
+            sampleIndex: i,
+            jpegBytes: bytes,
+            width: i < _sampleOriginalWidths.length
+                ? _sampleOriginalWidths[i]
+                : 0,
+            height: i < _sampleOriginalHeights.length
+                ? _sampleOriginalHeights[i]
+                : 0,
+            captureRegion: i < _sampleRegions.length ? _sampleRegions[i] : null,
+            createdAtMs: nowMs,
+          ),
+        );
+      }
       final evaluation = await _enrollKey.execute(
         profile: profile,
         samples: List<List<double>>.from(_samples),
         force: _sampleForced.any((forced) => forced),
         referencePhotos: List<ReferencePhotoData>.unmodifiable(photos),
+        referenceOriginals: List<ReferenceOriginalData>.unmodifiable(originals),
         keyringIds: keyringIds,
       );
       if (_disposed) return null;

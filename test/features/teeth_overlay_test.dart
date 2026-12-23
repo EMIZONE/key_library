@@ -90,38 +90,6 @@ void main() {
     }
   });
 
-  test(
-    'display smoothing reduces jitter without changing column positions',
-    () {
-      final noisy = _profile(
-        <double>[for (var i = 0; i < 24; i++) i.isEven ? 0.8 : -0.8],
-        <double>[for (var i = 0; i < 24; i++) i.isEven ? -0.6 : 0.6],
-      );
-      final raw = buildTeethOverlaySamples(
-        query: noisy,
-        reference: noisy,
-        alignment: TeethAlignment.identity,
-        alignScanToReference: true,
-      );
-      final smoothed = smoothTeethOverlaySamples(raw);
-      double maxStep(List<TeethOverlaySample?> samples) {
-        var result = 0.0;
-        for (var i = 1; i < samples.length; i++) {
-          final previous = samples[i - 1]!;
-          final current = samples[i]!;
-          final step = (current.queryTop - previous.queryTop).abs();
-          if (step > result) result = step;
-        }
-        return result;
-      }
-
-      expect(maxStep(smoothed), lessThan(maxStep(raw) * 0.5));
-      for (var i = 0; i < raw.length; i++) {
-        expect(smoothed[i]!.column, raw[i]!.column);
-      }
-    },
-  );
-
   test('display baseline flattening removes the perspective wedge drift', () {
     final samples = <TeethOverlaySample?>[
       for (var i = 0; i < 200; i++)

@@ -78,7 +78,12 @@ abstract class KeyProfileRepository {
     required List<double> centroid,
     required List<List<double>> references,
     List<ReferencePhotoData> referencePhotos = const <ReferencePhotoData>[],
+    List<ReferenceOriginalData> referenceOriginals =
+        const <ReferenceOriginalData>[],
   });
+
+  /// High-quality source photos kept for future pipeline re-scans.
+  Future<List<ReferenceOriginalData>> readReferenceOriginals(int profileId);
 
   /// Loads accepted reference vectors together with their persistent small
   /// photos, ordered by sample index. References without photos are included

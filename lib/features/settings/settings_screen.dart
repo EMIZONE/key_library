@@ -10,8 +10,6 @@ import '../../app/keyboard_dismiss.dart';
 import '../../app/settings_controller.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/backup/backup_service.dart';
-import '../../services/debug_log.dart';
-import '../../services/diagnostics.dart';
 import '../../services/security/app_lock_service.dart';
 import '../lock/lock_screen.dart';
 
@@ -47,24 +45,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _biometricAvailable = false;
   bool _hasPin = false;
   bool _busy = false;
-  int _versionTaps = 0;
-
-  /// Hidden diagnostics switch: seven taps on the version entry toggle the
-  /// rotating diagnostic log in release builds.
-  void _onVersionTap() {
-    final s = AppStrings.of(context);
-    if (kKeyDiagnostics) {
-      _showMessage(s.t('Diagnóstico activo en desarrollo'));
-      return;
-    }
-    _versionTaps++;
-    if (_versionTaps < 7) return;
-    _versionTaps = 0;
-    final enabled = DebugLog.togglePersistent();
-    _showMessage(
-      s.t(enabled ? 'Diagnóstico activado' : 'Diagnóstico desactivado'),
-    );
-  }
 
   BackupService get _backup => BackupService(
     repository: widget.dependencies.repository,
@@ -566,7 +546,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       <String, Object?>{'version': AppVersion.display},
                     ),
                   ),
-                  onTap: _onVersionTap,
                 ),
               ),
             ],

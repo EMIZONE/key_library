@@ -13,6 +13,9 @@ class PreprocessSuccess extends PreprocessOutcome {
     this.image, {
     this.thumbnailJpeg,
     this.diagnosticJpeg,
+    this.originalJpeg,
+    this.originalWidth,
+    this.originalHeight,
   });
 
   final ProcessedKeyImage image;
@@ -22,6 +25,11 @@ class PreprocessSuccess extends PreprocessOutcome {
 
   /// Debug overlay showing the selected mask, blade window, and edge points.
   final Uint8List? diagnosticJpeg;
+
+  /// High-quality reference copy (max 1920 px, JPEG q88) kept for re-scans.
+  final Uint8List? originalJpeg;
+  final int? originalWidth;
+  final int? originalHeight;
 }
 
 class PreprocessFailure extends PreprocessOutcome {

@@ -18,18 +18,29 @@ class PreprocessWorkerResult {
     ProcessedKeyImage this.image, {
     this.thumbnailJpeg,
     this.diagnosticJpeg,
+    this.originalJpeg,
+    this.originalWidth,
+    this.originalHeight,
   }) : issues = const <CaptureIssue>[];
 
   const PreprocessWorkerResult.failure(this.issues)
     : image = null,
       thumbnailJpeg = null,
-      diagnosticJpeg = null;
+      diagnosticJpeg = null,
+      originalJpeg = null,
+      originalWidth = null,
+      originalHeight = null;
 
   final ProcessedKeyImage? image;
   final List<CaptureIssue> issues;
   final Uint8List? thumbnailJpeg;
   final Uint8List? diagnosticJpeg;
+  final Uint8List? originalJpeg;
+  final int? originalWidth;
+  final int? originalHeight;
 }
+
+// ignore_for_file: unused_element
 
 List<int> normalizeByteList(Object? value) {
   if (value is Uint8List) return value;

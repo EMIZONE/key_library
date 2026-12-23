@@ -31,31 +31,6 @@ void main() {
     expect(current, isNot(contains('not a key diagnostic')));
   });
 
-  test('persistent toggle installs and detaches the file sink', () {
-    final directory = Directory.systemTemp.createTempSync('keylib_debug_log_');
-    addTearDown(() {
-      DebugLog.detach();
-      if (directory.existsSync()) directory.deleteSync(recursive: true);
-    });
-    final original = debugPrint;
-    DebugLog.configureDefaultDirectory(directory);
-    expect(DebugLog.isPersistentlyEnabled, isFalse);
-    expect(DebugLog.togglePersistent(), isTrue);
-    expect(DebugLog.isPersistentlyEnabled, isTrue);
-    expect(DebugLog.current, isNotNull);
-    debugPrint('[KeyDiag] persistent line');
-    expect(DebugLog.togglePersistent(), isFalse);
-    expect(DebugLog.isPersistentlyEnabled, isFalse);
-    expect(DebugLog.current, isNull);
-    expect(debugPrint, same(original));
-    debugPrint('[KeyDiag] after disable');
-    final content = File(
-      '${directory.path}${Platform.pathSeparator}key_library_debug.log',
-    ).readAsStringSync();
-    expect(content, contains('[KeyDiag] persistent line'));
-    expect(content, isNot(contains('after disable')));
-  });
-
   test('detach restores the previous debug printer', () {
     final directory = Directory.systemTemp.createTempSync('keylib_debug_log_');
     addTearDown(() {

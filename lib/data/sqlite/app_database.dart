@@ -16,7 +16,8 @@ part 'app_database.g.dart';
 ///
 /// v2 adds reference samples; v3 adds short-lived scan history thumbnails;
 /// v4 adds persistent reference photos; v5 adds keyrings ("llaveros"),
-/// many-to-many memberships, and optional icon colours for keys and keyrings.
+/// many-to-many memberships, and optional icon colours for keys and keyrings;
+/// v8 adds persistent high-quality reference originals for pipeline re-scans.
 @DriftDatabase(
   tables: <Type>[
     KeyProfiles,
@@ -24,6 +25,7 @@ part 'app_database.g.dart';
     KeyReferenceSamples,
     ScanHistoryEntries,
     KeyReferencePhotos,
+    KeyReferenceOriginals,
     Keyrings,
     KeyringMembers,
     AppSettings,
@@ -46,7 +48,7 @@ class KeyLibraryDatabase extends _$KeyLibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -84,6 +86,37 @@ class KeyLibraryDatabase extends _$KeyLibraryDatabase {
       }
       if (from < 7) {
         await m.addColumn(keyProfiles, keyProfiles.keyType);
+      }
+      if (from < 8) {
+        await m.createTable(keyReferenceOriginals);
+        // Drop rows left behind by scanner pipeline versions that are no
+        // longer active for any key type.
+        const activePipelineOnly =
+            "pipeline_id IN ('key-blade-geometry-v20.p1', 'key-dimple-v6.p1')";
+        const activeWithDimensions =
+            "(pipeline_id = 'key-blade-geometry-v20.p1' AND dimensions = 768) "
+            "OR (pipeline_id = 'key-dimple-v6.p1' AND dimensions = 1152)";
+        // Keep rows of profiles that only have an old pipeline (legacy
+        // catalogs still need to show them for re-enrollment); only remove
+        // stale pipelines for profiles that already have an active one.
+        const activeProfiles =
+            'SELECT profile_id FROM profile_embeddings '
+            'WHERE $activeWithDimensions';
+        await customStatement(
+          'DELETE FROM profile_embeddings '
+          'WHERE NOT ($activeWithDimensions) '
+          'AND profile_id IN ($activeProfiles)',
+        );
+        await customStatement(
+          'DELETE FROM key_reference_samples '
+          'WHERE NOT ($activeWithDimensions) '
+          'AND profile_id IN ($activeProfiles)',
+        );
+        await customStatement(
+          'DELETE FROM key_reference_photos '
+          'WHERE NOT ($activePipelineOnly) '
+          'AND profile_id IN ($activeProfiles)',
+        );
       }
     },
     beforeOpen: (details) async {

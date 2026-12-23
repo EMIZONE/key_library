@@ -1,4 +1,13 @@
-import '../../domain/models/mat_quad.dart';
+/// A 2D point in image or rectified coordinates.
+class Point2D {
+  const Point2D(this.x, this.y);
+
+  final double x;
+  final double y;
+
+  @override
+  String toString() => 'Point2D($x, $y)';
+}
 
 class Homography {
   const Homography._(this._values);

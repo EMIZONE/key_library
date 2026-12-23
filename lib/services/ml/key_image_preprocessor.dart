@@ -7,7 +7,6 @@ import 'package:image/image.dart' as img;
 
 import '../../domain/models/capture_quality.dart';
 import '../../domain/models/capture_region.dart';
-import '../../domain/models/mat_quad.dart';
 import '../../domain/models/processed_key_image.dart';
 import '../../domain/ports/image_preprocessor.dart';
 import '../diagnostics.dart';
@@ -16,6 +15,7 @@ import 'image_quality_estimator.dart';
 import 'key_geometry.dart';
 import 'key_segmenter.dart';
 import 'pipeline_config.dart';
+import 'reference_original.dart';
 import 'rgb_image_data.dart';
 import 'rgb_source_image.dart';
 
@@ -125,7 +125,10 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         'colCov=${segmented.colourCoverage.toStringAsFixed(3)} '
         'focCov=${segmented.focusCoverage.toStringAsFixed(3)} '
         'cenCov=${segmented.centralFocusCoverage.toStringAsFixed(3)} '
-        'mode=${segmented.focusSegmented ? 'focus' : 'colour'} '
+        'mode=${segmented.backgroundMode.name} '
+        'valueContrast=${segmented.valueContrast.toStringAsFixed(2)} '
+        'reason=${segmented.backgroundReason} '
+        'mask=${segmented.focusSegmented ? 'focus' : 'colour'} '
         'seed=${segmented.centreSeedUsed ? 'center' : 'auto'} '
         'shadowRatio=${segmented.shadowRatio.toStringAsFixed(3)} '
         'components=${segmented.components.length} '
@@ -263,10 +266,14 @@ class KeyImagePreprocessor implements ImagePreprocessor {
         'diagnosticBytes=${diagnostic?.length ?? 0}',
       );
     }
+    final original = encodeReferenceOriginal(jpegBytes);
     return PreprocessSuccess(
       processed,
       thumbnailJpeg: thumbnail,
       diagnosticJpeg: diagnostic,
+      originalJpeg: original?.bytes,
+      originalWidth: original?.width,
+      originalHeight: original?.height,
     );
   }
 

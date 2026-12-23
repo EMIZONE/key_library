@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:sqflite/sqflite.dart' as sqflite;
 
-import '../../data/repositories/capture_temp_cleanup.dart';
 import '../../data/repositories/sqlite_key_profile_repository.dart';
 import '../../data/repositories/sqlite_scan_history_repository.dart';
 import '../../data/sqlite/app_database.dart';
@@ -18,6 +17,7 @@ import '../../services/matching/reference_matcher.dart';
 import '../../services/matching/similarity_calibration.dart';
 import '../../services/ml/ml_worker_client.dart';
 import '../../services/ml/pipeline_config.dart';
+import '../../services/ml/pipeline_reprocess_service.dart';
 import '../../services/ml/worker_dimple.dart';
 import '../../services/ml/worker_embedding_extractor.dart';
 import '../../services/ml/worker_image_preprocessor.dart';
@@ -30,15 +30,19 @@ class AppBootstrap {
   const AppBootstrap._();
 
   static Future<AppDependencies> create() async {
-    await CaptureTempCleanup().sweep();
-    try {
-      final directory = Directory(await sqflite.getDatabasesPath());
-      DebugLog.configureDefaultDirectory(directory);
-      if (kKeyDiagnostics || DebugLog.isPersistentlyEnabled) {
+    if (kKeyDiagnostics) {
+      try {
+        final directory = Directory(await sqflite.getDatabasesPath());
         DebugLog.install(directory: directory);
+        final debugTemp = Directory(
+          '${Directory.systemTemp.path}/key_library_debug',
+        );
+        if (await debugTemp.exists()) {
+          await debugTemp.delete(recursive: true);
+        }
+      } on Object {
+        // Diagnostics are optional and must never block startup.
       }
-    } on Object {
-      // Diagnostics are optional and must never block startup.
     }
     final appDatabase = AppDatabase();
     final database = await appDatabase.open();
@@ -95,6 +99,12 @@ class AppBootstrap {
       pipelineId: PipelineContract.dimplePipelineId,
       dimensions: PipelineContract.dimpleDimensions,
     );
+    final reprocessService = PipelineReprocessService(
+      repository: repository,
+      preprocessor: preprocessor,
+      extractor: extractor,
+      enrollKey: enrollKey,
+    );
     final settingsController = SettingsController(repository: repository);
     await settingsController.load();
     final lockService = AppLockService();
@@ -113,6 +123,7 @@ class AppBootstrap {
       dimpleExtractor: dimpleExtractor,
       dimpleIdentifyKey: dimpleIdentifyKey,
       dimpleEnrollKey: dimpleEnrollKey,
+      reprocessService: reprocessService,
       dispose: () async {
         await workerClient.dispose();
         await appDatabase.close();

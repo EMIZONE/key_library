@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:offline_key_identifier/domain/models/capture_region.dart';
 import 'package:offline_key_identifier/domain/models/key_profile.dart';
 import 'package:offline_key_identifier/domain/models/key_type.dart';
 import 'package:offline_key_identifier/domain/models/reference_library_item.dart';
@@ -104,6 +105,47 @@ void main() {
       expect(targetHistory.entries.single.similarity, 0.9);
     },
   );
+
+  test('export and import round-trip high-quality originals', () async {
+    final source = FakeKeyProfileRepository();
+    final saved = await source.saveProfileWithReferences(
+      profile: const KeyProfile(
+        keywayCode: 'ORIG',
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      ),
+      pipelineId: 'pipeline',
+      dimensions: 4,
+      centroid: _unit(0),
+      references: <List<double>>[_unit(0), _unit(0)],
+      referenceOriginals: <ReferenceOriginalData>[
+        ReferenceOriginalData(
+          sampleIndex: 0,
+          jpegBytes: Uint8List.fromList(<int>[10, 20, 30, 40]),
+          width: 1920,
+          height: 1080,
+          captureRegion: const CaptureRegion.centeredSquare(0.86),
+          createdAtMs: 20,
+        ),
+      ],
+    );
+    final service = BackupService(
+      repository: source,
+      historyRepository: FakeScanHistoryRepository(),
+    );
+    final bytes = await service.exportBackupBytes();
+    final target = FakeKeyProfileRepository();
+    await BackupService(
+      repository: target,
+      historyRepository: FakeScanHistoryRepository(),
+    ).importBackupBytes(bytes);
+    final originals = await target.readReferenceOriginals(saved.id!);
+    expect(originals, hasLength(1));
+    expect(originals.single.jpegBytes, <int>[10, 20, 30, 40]);
+    expect(originals.single.width, 1920);
+    expect(originals.single.height, 1080);
+    expect(originals.single.captureRegion?.width, closeTo(0.86, 1e-9));
+  });
 
   test(
     'rejects corrupt or unrelated files without touching existing data',

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// A crop region expressed as fractions (0..1) of the oriented still image.
 ///
 /// Keeping the region independent of Flutter's widget layer lets the camera
@@ -21,6 +23,17 @@ class CaptureRegion {
   final double top;
   final double width;
   final double height;
+
+  String toJsonString() => jsonEncode(toJson());
+
+  static CaptureRegion? fromJsonString(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return CaptureRegion.fromJson(jsonDecode(raw));
+    } on Object {
+      return null;
+    }
+  }
 
   double get right => left + width;
   double get bottom => top + height;

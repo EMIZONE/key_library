@@ -24,6 +24,8 @@ class KeyCaptureView extends StatefulWidget {
     required this.onCaptured,
     this.header,
     this.allowAutoCapture = true,
+    this.autoCaptureEnabled = true,
+    this.onAutoCaptureChanged,
     this.captureAllowed = true,
     this.active = true,
     this.sampleCount = 0,
@@ -44,6 +46,8 @@ class KeyCaptureView extends StatefulWidget {
   onCaptured;
   final String? header;
   final bool allowAutoCapture;
+  final bool autoCaptureEnabled;
+  final ValueChanged<bool>? onAutoCaptureChanged;
   final bool captureAllowed;
 
   /// When false the camera is paused but its state is kept so capture can
@@ -96,9 +100,7 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
       preprocessor: widget.preprocessor,
       extractor: widget.extractor,
       onCaptured: (CapturedKeyResult result) => widget.onCaptured(result),
-      // Auto capture is opt-in so leaving the scanner open does not keep the
-      // phone warm. The top-bar Auto button enables it explicitly.
-      autoCaptureEnabled: false,
+      autoCaptureEnabled: widget.allowAutoCapture && widget.autoCaptureEnabled,
       captureAllowed: widget.captureAllowed,
       active: widget.active,
     );
@@ -123,9 +125,11 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
     if (oldWidget.captureAllowed != widget.captureAllowed) {
       _controller.setCaptureAllowed(widget.captureAllowed);
     }
-    if (oldWidget.allowAutoCapture != widget.allowAutoCapture &&
-        !widget.allowAutoCapture) {
-      _controller.setAutoCaptureEnabled(false);
+    if (oldWidget.allowAutoCapture != widget.allowAutoCapture ||
+        oldWidget.autoCaptureEnabled != widget.autoCaptureEnabled) {
+      _controller.setAutoCaptureEnabled(
+        widget.allowAutoCapture && widget.autoCaptureEnabled,
+      );
     }
     if (oldWidget.active != widget.active) {
       _controller.setActive(widget.active);
@@ -282,6 +286,7 @@ class _KeyCaptureViewState extends State<KeyCaptureView>
                             sampleCount: widget.sampleCount,
                             maxSamples: widget.maxSamples,
                             allowAutoCapture: widget.allowAutoCapture,
+                            onAutoCaptureChanged: widget.onAutoCaptureChanged,
                             onExit: exit,
                             onOpenSettings: widget.onOpenSettings,
                             headerAccessory: widget.headerAccessory,
@@ -438,6 +443,7 @@ class _TopBar extends StatelessWidget {
     required this.allowAutoCapture,
     required this.onExit,
     required this.onHelp,
+    this.onAutoCaptureChanged,
     this.onOpenSettings,
     this.headerAccessory,
   });
@@ -447,6 +453,7 @@ class _TopBar extends StatelessWidget {
   final int sampleCount;
   final int maxSamples;
   final bool allowAutoCapture;
+  final ValueChanged<bool>? onAutoCaptureChanged;
   final VoidCallback? onExit;
   final VoidCallback onHelp;
   final VoidCallback? onOpenSettings;
@@ -518,9 +525,11 @@ class _TopBar extends StatelessWidget {
               ),
               active: controller.autoCaptureEnabled,
               onTap: ready
-                  ? () => controller.setAutoCaptureEnabled(
-                      !controller.autoCaptureEnabled,
-                    )
+                  ? () {
+                      final next = !controller.autoCaptureEnabled;
+                      controller.setAutoCaptureEnabled(next);
+                      onAutoCaptureChanged?.call(next);
+                    }
                   : null,
             ),
           // Enrollment keeps flash in the top bar because its bottom row is

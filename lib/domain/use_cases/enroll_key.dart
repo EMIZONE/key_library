@@ -22,6 +22,8 @@ class EnrollKey {
     required List<List<double>> samples,
     bool force = false,
     List<ReferencePhotoData> referencePhotos = const <ReferencePhotoData>[],
+    List<ReferenceOriginalData> referenceOriginals =
+        const <ReferenceOriginalData>[],
     Set<int> keyringIds = const <int>{},
   }) async {
     final evaluation = policy.evaluate(
@@ -45,6 +47,7 @@ class EnrollKey {
       centroid: accepted.centroid,
       references: references,
       referencePhotos: referencePhotos,
+      referenceOriginals: referenceOriginals,
     );
     final savedId = saved.id;
     if (savedId != null) {

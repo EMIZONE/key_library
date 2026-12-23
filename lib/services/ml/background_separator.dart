@@ -255,6 +255,7 @@ class BackgroundSeparation {
     this.focusDetail,
     this.ringSharpness = 0,
     this.ringFocus = 0,
+    this.valueContrast = 0,
   });
 
   /// `255` for candidate foreground pixels, `0` for background.
@@ -303,6 +304,10 @@ class BackgroundSeparation {
   /// Mean neighbourhood sharpness ([focusDetail]) of the border ring inlier
   /// pixels, used to set an adaptive in-focus gate on defocused backgrounds.
   final double ringFocus;
+
+  /// Absolute luminance (value) contrast between the colour under the centre
+  /// crosshair and the fitted background plane, normalised to 0..1.
+  final double valueContrast;
 }
 
 /// Adaptive background separator for the key guide image.
@@ -638,6 +643,7 @@ class BackgroundSeparator {
       (y0 + y1) ~/ 2,
     );
     var centreSeedProtected = false;
+    var valueContrast = 0.0;
     if (centreSeed != null) {
       final cx = ((x0 + x1) ~/ 2).toDouble();
       final cy = ((y0 + y1) ~/ 2).toDouble();
@@ -649,6 +655,7 @@ class BackgroundSeparator {
       final seedLuma = centreSeed.luma.toDouble();
       final planeLuma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
       final lumaDiff = (seedLuma - planeLuma).abs();
+      valueContrast = (lumaDiff / 255.0).clamp(0.0, 1.0).toDouble();
       final chromaDelta = _chromaDeltaRgb(
         centreSeed.red.toDouble(),
         centreSeed.green.toDouble(),
@@ -866,6 +873,7 @@ class BackgroundSeparator {
       focusDetail: focusDetail,
       ringSharpness: ringSharpness,
       ringFocus: ringFocus,
+      valueContrast: valueContrast,
     );
   }
 

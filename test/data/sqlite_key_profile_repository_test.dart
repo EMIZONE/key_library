@@ -245,9 +245,10 @@ void main() {
         vector: _half,
       );
       expect(await repository.countProfiles(), 1);
+      // Saving a new pipeline replaces the stale one for this profile.
       expect(
         await repository.countEmbeddings(pipelineId: _pipeline, dimensions: 4),
-        1,
+        0,
       );
       expect(
         await repository.countEmbeddings(
@@ -598,7 +599,7 @@ void main() {
         pipelineId: _pipeline,
         dimensions: 4,
       );
-      expect(original[id], hasLength(2));
+      expect(original[id], isNull);
     });
 
     test('rejects invalid references and cascades reference deletes', () async {

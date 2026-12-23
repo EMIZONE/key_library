@@ -48,12 +48,22 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
-    _controller = CatalogController(
-      repository: widget.dependencies.repository,
-      pipelineId: widget.dependencies.pipelineId,
-      dimensions: widget.dependencies.dimensions,
-    );
-    unawaited(_controller.load());
+    _controller = CatalogController(repository: widget.dependencies.repository);
+    unawaited(_loadAndReprocess());
+  }
+
+  Future<void> _loadAndReprocess() async {
+    await _controller.load();
+    final service = widget.dependencies.reprocessService;
+    if (service == null) return;
+    try {
+      final summary = await service.runIfNeeded();
+      if (summary.changed && mounted) {
+        await _controller.load();
+      }
+    } on Object {
+      // Re-processing is best-effort; the catalog stays usable.
+    }
   }
 
   @override
@@ -905,19 +915,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 }
 
-/// Floating action button with its own rotation state so tapping it does not
-/// rebuild the catalog.
-class _CatalogAddFab extends StatefulWidget {
+/// Floating action button with a stable plus icon so it never looks like a
+/// close button after repeated taps.
+class _CatalogAddFab extends StatelessWidget {
   const _CatalogAddFab({required this.onPressed});
 
   final VoidCallback onPressed;
-
-  @override
-  State<_CatalogAddFab> createState() => _CatalogAddFabState();
-}
-
-class _CatalogAddFabState extends State<_CatalogAddFab> {
-  double _turns = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -927,15 +930,9 @@ class _CatalogAddFabState extends State<_CatalogAddFab> {
       tooltip: s.t('Añadir llave o llavero'),
       onPressed: () {
         unawaited(HapticFeedback.selectionClick());
-        setState(() => _turns += 0.125);
-        widget.onPressed();
+        onPressed();
       },
-      child: AnimatedRotation(
-        turns: _turns,
-        duration: motionDuration(context, AppMotion.medium),
-        curve: AppMotion.emphasized,
-        child: const Icon(Icons.add),
-      ),
+      child: const Icon(Icons.add),
     );
   }
 }

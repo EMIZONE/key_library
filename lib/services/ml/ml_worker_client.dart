@@ -198,6 +198,9 @@ class MlWorkerClient {
         ),
         thumbnailJpeg: _optionalBytes(message['thumbnailJpeg']),
         diagnosticJpeg: _optionalBytes(message['diagnosticJpeg']),
+        originalJpeg: _optionalBytes(message['originalJpeg']),
+        originalWidth: message['originalWidth'] as int?,
+        originalHeight: message['originalHeight'] as int?,
       );
     }
     final rawIssues = message['issues'];
@@ -244,6 +247,9 @@ class MlWorkerClient {
         ),
         thumbnailJpeg: _optionalBytes(message['thumbnailJpeg']),
         diagnosticJpeg: _optionalBytes(message['diagnosticJpeg']),
+        originalJpeg: _optionalBytes(message['originalJpeg']),
+        originalWidth: message['originalWidth'] as int?,
+        originalHeight: message['originalHeight'] as int?,
       );
     }
     return PreprocessWorkerResult.failure(_parseIssues(message['issues']));

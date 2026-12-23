@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../features/catalog/catalog_screen.dart';
@@ -17,6 +19,15 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = widget.dependencies.reprocessService;
+    if (service != null) {
+      unawaited(service.runIfNeeded());
+    }
+  }
 
   void _openCatalog() {
     if (_index == 1) return;

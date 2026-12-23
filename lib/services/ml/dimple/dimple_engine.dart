@@ -8,6 +8,7 @@ import '../../../domain/models/capture_region.dart';
 import '../../../domain/models/capture_quality.dart';
 import '../../diagnostics.dart';
 import '../pipeline_config.dart';
+import '../reference_original.dart';
 import 'dimple_band.dart';
 import 'dimple_channel_descriptor.dart';
 
@@ -45,6 +46,9 @@ class DimplePreprocessResult {
     this.mask,
     this.thumbnailJpeg,
     this.diagnosticJpeg,
+    this.originalJpeg,
+    this.originalWidth,
+    this.originalHeight,
     this.issues = const <CaptureIssue>[],
     this.points = const <DimplePoint>[],
   });
@@ -57,6 +61,9 @@ class DimplePreprocessResult {
   final Uint8List? mask;
   final Uint8List? thumbnailJpeg;
   final Uint8List? diagnosticJpeg;
+  final Uint8List? originalJpeg;
+  final int? originalWidth;
+  final int? originalHeight;
   final List<CaptureIssue> issues;
   final List<DimplePoint> points;
 }
@@ -221,12 +228,16 @@ class DimpleEngine {
         'positions=${points.map((p) => '${p.u.toStringAsFixed(2)},${p.v.toStringAsFixed(2)}:${p.radiusFraction.toStringAsFixed(3)}').join('|')}',
       );
     }
+    final original = encodeReferenceOriginal(jpegBytes);
     return DimplePreprocessResult._(
       success: true,
       rgb: rectified,
       mask: rectifiedMask,
       thumbnailJpeg: thumbnail,
       diagnosticJpeg: diagnostic,
+      originalJpeg: original?.bytes,
+      originalWidth: original?.width,
+      originalHeight: original?.height,
       points: points,
     );
   }

@@ -576,8 +576,11 @@ const Map<String, String> _en = <String, String>{
       'View scan in its original orientation',
   'Alinear escaneo con la referencia guardada':
       'Align scan with saved reference',
-  'Vista ligeramente suavizada · Escala vertical exagerada · Solo geometría, no es una foto':
-      'Slightly smoothed view · Exaggerated vertical scale · Geometry only, not a photo',
+  'Contorno completo sin suavizar · Proporciones reales · Solo geometría, no es una foto':
+      'Full unsmoothed contour · True proportions · Geometry only, not a photo',
+  'Guardar imagen': 'Save image',
+  'Guardar imagen de la gráfica': 'Save chart image',
+  'No se pudo guardar la imagen.': 'Could not save the image.',
   'Pellizca para acercar y arrastra para mover.':
       'Pinch to zoom and drag to pan.',
   'Confirma tu identidad': 'Confirm your identity',

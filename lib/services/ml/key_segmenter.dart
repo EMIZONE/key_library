@@ -52,6 +52,8 @@ sealed class SegmentationOutcome {
   const SegmentationOutcome();
 }
 
+enum BackgroundMode { solid, defocused }
+
 class SegmentationSuccess extends SegmentationOutcome {
   const SegmentationSuccess({
     required this.mask,
@@ -77,6 +79,9 @@ class SegmentationSuccess extends SegmentationOutcome {
     this.focusCoverage = 0,
     this.centralFocusCoverage = 0,
     this.focusSegmented = false,
+    this.backgroundMode = BackgroundMode.solid,
+    this.backgroundReason = 'solid-default',
+    this.valueContrast = 0,
     Uint8List? geometryMask,
   }) : geometryMask = geometryMask ?? mask;
 
@@ -145,6 +150,14 @@ class SegmentationSuccess extends SegmentationOutcome {
   /// silhouette (including metal that matches a background colour), so the
   /// high-resolution rectification trusts it instead of re-testing colours.
   final bool focusSegmented;
+
+  /// Explicit background classification used to pick the silhouette path.
+  final BackgroundMode backgroundMode;
+  final String backgroundReason;
+
+  /// Normalised luminance (value) contrast between the centre seed and the
+  /// background plane.
+  final double valueContrast;
 
   /// Silhouette before span-wise/hole reconstruction. On defocused
   /// backgrounds it holds the crisp edge/groove response whose pixel
@@ -305,7 +318,7 @@ class KeySegmenter {
     final centralFocusCoverage = centralPixels == 0
         ? 0.0
         : centralFocusCount / centralPixels;
-    final focusSegmented =
+    final focusEvidence =
         sharpness != null &&
         focusDetail != null &&
         ringSharpness > 0.05 &&
@@ -317,6 +330,22 @@ class KeySegmenter {
         // thin outline response or sharp background motifs away from the
         // centre, so the colour silhouette stays the primary mask there.
         (centralFocusCoverage >= 0.10 || colourCoverage < 0.06);
+    final backgroundMode = focusEvidence
+        ? BackgroundMode.defocused
+        : BackgroundMode.solid;
+    final valueContrast = separation.valueContrast;
+    final backgroundReason = focusEvidence
+        ? (valueContrast >= 0.35
+              ? 'defocused-low-focus-contrast'
+              : 'defocused-low-value-contrast')
+        : (ringSharpness <= 0.05
+              ? 'solid-sharp-ring'
+              : ringSharpness >= 5.0
+              ? 'solid-in-focus-ring'
+              : valueContrast >= 0.35
+              ? 'solid-high-value-contrast'
+              : 'solid-low-focus-evidence');
+    final focusSegmented = focusEvidence;
     final focusPixels = Uint8List(total);
     if (focusSegmented) {
       // Focus-only mask: the colour mask also accepts smooth interior blobs
@@ -729,6 +758,9 @@ class KeySegmenter {
       focusCoverage: focusCoverage,
       centralFocusCoverage: centralFocusCoverage,
       focusSegmented: focusSegmented,
+      backgroundMode: backgroundMode,
+      backgroundReason: backgroundReason,
+      valueContrast: valueContrast,
       geometryMask: geometryMask,
       keyColor: KeyColorCluster(
         luma: (0.299 * main.red + 0.587 * main.green + 0.114 * main.blue)

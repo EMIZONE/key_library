@@ -14,7 +14,7 @@ No hay red, ni backend, ni modelos de IA: todo el reconocimiento es visión por 
 - Application ID: `com.keylibrary.offline_key_identifier` (no cambiar).
 - Nombre visible: `Key Library`.
 - Repo privado: `https://github.com/EMIZONE/key_library` (rama `main`).
-- Versión actual en `pubspec.yaml`: `0.29.2+37`.
+- Versión actual en `pubspec.yaml`: `0.30.0+38`.
 
 ## Entorno
 
@@ -79,7 +79,7 @@ samples/                 (gitignored) fotos reales para evaluación; se esperan 
 
 Dependencias de UI: usar `package:material_ui/material_ui.dart` (1.14.0) y `package:cupertino_ui/cupertino_ui.dart` (1.1.8). **No** importar `package:flutter/material.dart` ni `cupertino.dart` (en migración por deprecación; el analyzer falla). Restricciones: Dart `>=3.12.0 <4.0.0`, Flutter `>=3.47.0`.
 
-Base de datos: SQLite schema v7 (`lib/data/sqlite/`), tablas `app_settings`, `key_profiles`, `key_reference_photos`, `key_reference_samples`, `profile_embeddings`, `keyrings`, `keyring_members`, `scan_history`. Si cambias tablas genera con `dart run build_runner build --delete-conflicting-outputs` y añade migración + sube `schemaVersion`.
+Base de datos: SQLite schema v8 (`lib/data/sqlite/`), tablas `app_settings`, `key_profiles`, `key_reference_photos`, `key_reference_originals`, `key_reference_samples`, `profile_embeddings`, `keyrings`, `keyring_members`, `scan_history`. `key_reference_originals` guarda el JPEG original de referencia de alta calidad (lado máximo 1920, q88, 4:4:4, EXIF orientado/eliminado, región de captura y dimensiones) ligado a perfil + `sample_index` (no al pipeline) para re-escanear automáticamente al cambiar de versión del escáner. Si cambias tablas genera con `dart run build_runner build --delete-conflicting-outputs` y añade migración + sube `schemaVersion`.
 
 ## Pipelines de reconocimiento
 
@@ -129,7 +129,7 @@ Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico est
 - **Offline total.** Sin red ni telemetría. Guardar solo descriptores y las fotos/diagnósticos de baja resolución guardados deliberadamente. El historial general (`scan_history`) caduca a los 7 días.
 - **Fotografía guiada** a pantalla completa, poco texto, feedback compacto y persistente; etapa de metadatos separada. Sin tapetes impresos; tolerar llaves en mano/llavero.
 - **Inscripción:** 2–5 referencias por llave (recomendado 3). Fotos muy similares se aceptan con aviso no bloqueante; existe `Keep shot` para forzar. Si una captura/guardado posterior falla, **conservar** las capturas ya aceptadas.
-- **Resultados:** mostrar porcentajes como “Similitud” (no probabilidad) con etiquetas “Mejor coincidencia” / “Coincidencias posibles” / “Sugerencias ordenadas”. Cámara en pausa mientras se muestran resultados. Auto-captura desactivada por defecto. Reducción de calor: hoja 384×384, 384 puntos/borde.
+- **Resultados:** mostrar porcentajes como “Similitud” (no probabilidad) con etiquetas “Mejor coincidencia” / “Coincidencias posibles” / “Sugerencias ordenadas”. Cámara en pausa mientras se muestran resultados. **Auto-captura activada por defecto** (preferencia `auto_capture_enabled` persistida en `app_settings`, disponible al identificar y al inscribir; el usuario puede desactivarla con el botón Auto). **Zoom 2× por defecto** al iniciar la cámara (con clamp al rango del dispositivo y fallback a 1×). El botón «+» del catálogo mantiene siempre la forma «+». La gráfica de perfil dibuja el contorno completo sin suavizado ni aplanado polinómico y con proporciones coherentes; se puede guardar como PNG 2× (1600×600) y el backup incluye PNG de las gráficas. Reducción de calor: hoja 384×384, 384 puntos/borde.
 - **Perfil de llave:** biblioteca de referencias y pestañas Foto / Perfil de dientes / Detección (y visor).
 - **Catálogo:** llaveros muchos-a-muchos, secciones colapsables, renombrar/color/eliminar, búsqueda, menú rápido, hoja “+” con Llave/Llavero, iconos con color. El catálogo entra deslizándose desde la derecha y sale por la derecha al salir de Identificar.
 - **Ajustes:** PIN opcional de 6 dígitos + biometría solo al abrir la app; tema claro/oscuro/auto; idioma español/inglés/auto (por defecto español); exportar/importar `.klbak`; borrar todo el catálogo exige escribir `BORRAR`, conserva ajustes/PIN y permite deshacer; hápticos y accesibilidad.
@@ -175,7 +175,7 @@ Objetivo: pasar de “la app falló” a la causa concreta en pocos minutos. Cas
 | Copia `.klbak` | **Ajustes -> Copia de seguridad -> Exportar** | Única vía para sacar datos reales de un build **release** |
 | Overlays en vivo | Pantalla de cámara y hoja de resultados | Confirmar en el momento qué está viendo la app |
 
-**Aviso importante sobre los logs:** `DebugLog` (`lib/services/debug_log.dart`) intercepta `debugPrint` y guarda en archivo las líneas que empiezan por `[Key`, con sello UTC ISO-8601. Los logs y overlays de detección se controlan con la constante de compilación `kKeyDiagnostics` (`lib/services/diagnostics.dart`): activa en builds debug y, en builds release, solo si se compila con `--dart-define=KEY_DIAGNOSTICS=true`. Sin ese define, el release normal no emite logs ni overlays (y el interruptor oculto de Ajustes ya no es necesario para logs; sigue existiendo para el marcador persistente).
+**Aviso importante sobre los logs:** `DebugLog` (`lib/services/debug_log.dart`) intercepta `debugPrint` y guarda en archivo las líneas que empiezan por `[Key`, con sello UTC ISO-8601. Los logs y overlays de detección se controlan con la constante de compilación `kKeyDiagnostics` (`lib/services/diagnostics.dart`): activa en builds debug y, en builds release, solo si se compila con `--dart-define=KEY_DIAGNOSTICS=true`. Sin ese define, el release normal no emite logs ni overlays. **El antiguo interruptor oculto de Ajustes (7 toques) y su marcador persistente fueron eliminados**; el único modo de diagnóstico es la constante de compilación. Al arrancar con diagnóstico activo se limpia `tmp/key_library_debug` y se instala `DebugLog` en el directorio de bases de datos.
 
 **Build release con diagnóstico (AOT, misma firma y datos que el release normal; sigue sin ser debuggable):**
 
@@ -221,7 +221,10 @@ Si faltan escrituras recientes, copiar también `key_library.sqlite-wal` y `key_
 
 ### 3. Formato del `.klbak`
 
-Gzip de un JSON con `format: "key-library-backup"`, `version: 1`, `exportedAtMs` y estas claves (excluye ajustes, PIN, tema e idioma):
+Gzip de un JSON con `format: "key-library-backup"`, `version: 2` (la importación acepta también `version: 1`), `exportedAtMs` y estas claves (excluye ajustes, PIN, tema e idioma):
+
+- `originals`: por `profileId` + `sampleIndex`: `jpeg` (base64 del original de hasta 1920 px, q88, 4:4:4, orientación aplicada), `width`, `height`, `captureRegion` (JSON de la región usada), `createdAtMs`. Se usan para re-escanear automáticamente al cambiar de pipeline; no se recomprimen ni se sustituyen por miniaturas.
+- `charts`: `profileId`, `pipelineId`, `sampleIndex`, `png` (base64 PNG 1600×600 de la gráfica de perfil del descriptor, sin pérdida) para revisión y diagnóstico de la distorsión visual.
 
 - `profiles`: `id`, `keywayCode`, `manufacturer`, `notes`, `colorValue`, `keyType` (`teeth` | `dimple`), `createdAtMs`, `updatedAtMs`.
 - `keyrings` y `memberships`: `{ "<keyringId>": [profileIds...] }`.
@@ -234,7 +237,11 @@ Para inspeccionarlo: descomprimir gzip + `ConvertFrom-Json` en PowerShell, o un 
 
 ### 4. Base SQLite y helper para consultarla
 
-Tablas relevantes (schema v7; los vectores son float32 little-endian, no asumir que estén normalizados):
+Tablas relevantes (schema v8; los vectores son float32 little-endian, no asumir que estén normalizados):
+
+- `key_reference_originals`: originales de alta calidad ligados a perfil + `sample_index` (no al pipeline), con `capture_region` JSON.
+- `key_reference_photos`: miniaturas y diagnósticos del pipeline activo.
+- Al guardar una llave se purgan las filas de pipelines obsoletos del mismo perfil; la migración v8 hace lo mismo para perfiles que ya tienen un pipeline activo (conservando perfiles antiguos solo con pipeline viejo para su re-inscripción).
 
 - `key_profiles`: catálogo (`key_type` = `teeth` | `dimple`).
 - `profile_embeddings`: centroide por `profile_id` + `pipeline_id`; solo puntúa el pipeline activo del tipo de llave.
@@ -266,7 +273,8 @@ Formato: `<timestamp UTC> [KeyXxx] campo=valor ...`. Valores como `null` en Dart
 - `[KeyCapture]` — ciclo de cámara y captura: `camera initialized: permission=...`, `shot N (trigger) start`, `shot N preprocess accepted image=384x384 foreground=... preprocessMs=...`, `shot N descriptor extracted dimensions=768 embedMs=...`, descartes por `stale request`, `onCaptured callback failed: <error>`, `setActive false`, `suspend pausing camera`. Si una toma no llega a `preprocess accepted`, el problema es de encuadre/calidad/segmentación; si llega a `descriptor extracted` pero no se guarda, mirar `[KeyEnroll] save rejected`.
 - `[KeyPerf]` — tiempos en ms de dientes (`decode`, `crop`, `seg`, `geometry`, `rectify`, `thumb`, `overlay`, `total`) y tamaños (`thumbnailBytes`, `diagnosticBytes`); `failed=<issue>` cuando el preprocesado se rechaza (`decodeFailed`, `blurred`, etc.). Para puntos: `[KeyPerf] dimple decode= crop= seg= rectify= circles= channel= thumb= diag= total=` (bytes `thumbnailBytes`/`diagnosticBytes`). `[KeyMatch]` empieza con `identifyMs=` (identificación completa: recuperación + verificación de referencias). `total` de varios cientos de ms es normal; cifras de >1 s o `overlay`/`diag` altos explican calor/lentitud.
 - Optimizaciones de velocidad ya aplicadas: muestreo directo sobre bytes RGB empaquetados (sin `RgbSample` por píxel), `_cropGuide` de puntos por área en una pasada (sin `copyCrop` a resolución completa), miniatura de dientes desde la guía de 768, `decodeJpg` directo y `bakeOrientation` solo con rotación EXIF, buffers grandes al/del worker con `TransferableTypedData`, y caché en el worker por `cacheToken` (`ProcessedKeyImage.cacheToken`) para que `embed`/`embedDimple` reutilicen rgb+mask sin reenviarlos ni recalcular la banda. La cámara sigue en `ResolutionPreset.veryHigh`.
-- `[KeySeg]` — segmentación de dientes: `clusters`, `toneGain`, `shadowRatio`, `components`, `selectedArea`, `areaFraction`, `elongation`, `touchesBoundary`, `bounds=(x,y)-(x,y)`. `rejected mask quality` si `areaFraction > 0.22` o `elongation < 1.75`: la máscara incluyó fondo o el objeto no parece llave.
+- `[KeyReprocess]` — re-escaneo automático de originales al cambiar de pipeline: `profile=… keyway=… result=migrated|failed|error`, `sample=… rejected issue=…`. Se ejecuta al abrir el catálogo/arrancar la app si faltan vectores del pipeline activo y hay originales; los fallos se marcan en `app_settings` (`reprocess_attempted_<profileId>_<pipelineId>`) para no reintentar en cada arranque y no borran datos previos.
+- `[KeySeg]` — segmentación de dientes: incluye `mode=solid|defocused`, `valueContrast=0..1`, `reason=…` y `mask=focus|colour`; `focusSegmented` usa la máscara de enfoque solo cuando hay evidencia de fondo desenfocado y detalle en la cruz, y `valueContrast` mide el contraste de luma entre la semilla central y el plano de fondo. `clusters`, `toneGain`, `shadowRatio`, `components`, `selectedArea`, `areaFraction`, `elongation`, `touchesBoundary`, `bounds=(x,y)-(x,y)`. `rejected mask quality` si `areaFraction > 0.22` o `elongation < 1.75`: la máscara incluyó fondo o el objeto no parece llave.
 - `[KeyGeometry]` — `roughFrame window center angleDeg clipped=false` (postura inicial); `clipped=true tipNearBoundaryOrWindowOutsideGuide frameWindow=...` -> la llave toca el borde del encuadre (`keyClipped`); `diagnosticOnly=true spine=... fallback=... score=... inlier=... rms=... applied=false` es solo informativo (no cambia el descriptor); `shoulder=.../... spine=... tip=...` (anclas del perfil de dientes).
 - `[KeyProfile]` — descriptor de dientes: `columns=384 len=768 smoothing=0 topMax=... topRms=... bottomMax=... bottomRms=...`. Un `topRms`/`bottomRms` muy bajo sugiere hoja sin dientes visibles o desenfocada.
 - `[KeyMatch]` — resultado de una identificación en dientes (en la app es la línea más importante):

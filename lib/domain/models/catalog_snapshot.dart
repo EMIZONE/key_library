@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'capture_region.dart';
 import 'key_profile.dart';
 import 'keyring.dart';
 
@@ -12,6 +13,7 @@ class CatalogSnapshot {
     required this.embeddings,
     required this.samples,
     required this.photos,
+    this.originals = const <SnapshotReferenceOriginal>[],
   });
 
   final List<KeyProfile> profiles;
@@ -22,6 +24,27 @@ class CatalogSnapshot {
   final List<SnapshotEmbedding> embeddings;
   final List<SnapshotReferenceSample> samples;
   final List<SnapshotReferencePhoto> photos;
+  final List<SnapshotReferenceOriginal> originals;
+}
+
+class SnapshotReferenceOriginal {
+  const SnapshotReferenceOriginal({
+    required this.profileId,
+    required this.sampleIndex,
+    required this.jpegBytes,
+    required this.width,
+    required this.height,
+    required this.createdAtMs,
+    this.captureRegion,
+  });
+
+  final int profileId;
+  final int sampleIndex;
+  final Uint8List jpegBytes;
+  final int width;
+  final int height;
+  final CaptureRegion? captureRegion;
+  final int createdAtMs;
 }
 
 class SnapshotEmbedding {

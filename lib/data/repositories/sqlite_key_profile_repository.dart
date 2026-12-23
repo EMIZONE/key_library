@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../domain/models/capture_region.dart';
 import '../../domain/models/catalog_snapshot.dart';
 import '../../domain/models/embedding_math.dart';
 import '../../domain/models/key_profile.dart';
@@ -137,6 +138,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
       vector: vector,
       references: <List<double>>[for (var i = 0; i < sampleCount; i++) vector],
       referencePhotos: const <ReferencePhotoData>[],
+      referenceOriginals: const <ReferenceOriginalData>[],
     );
   }
 
@@ -148,6 +150,8 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
     required List<double> centroid,
     required List<List<double>> references,
     List<ReferencePhotoData> referencePhotos = const <ReferencePhotoData>[],
+    List<ReferenceOriginalData> referenceOriginals =
+        const <ReferenceOriginalData>[],
   }) async {
     _validatePipeline(pipelineId, dimensions);
     if (references.length < 2 || references.length > 5) {
@@ -178,6 +182,24 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
         );
       }
     }
+    final seenOriginalIndices = <int>{};
+    for (final original in referenceOriginals) {
+      if (original.sampleIndex < 0 ||
+          original.sampleIndex >= references.length) {
+        throw ArgumentError.value(
+          original.sampleIndex,
+          'referenceOriginals',
+          'Original sample index is outside the reference list.',
+        );
+      }
+      if (!seenOriginalIndices.add(original.sampleIndex)) {
+        throw ArgumentError.value(
+          original.sampleIndex,
+          'referenceOriginals',
+          'Duplicate reference original sample index.',
+        );
+      }
+    }
     return _saveProfile(
       profile: profile,
       pipelineId: pipelineId,
@@ -185,6 +207,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
       vector: centroid,
       references: references,
       referencePhotos: referencePhotos,
+      referenceOriginals: referenceOriginals,
     );
   }
 
@@ -195,6 +218,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
     required List<double> vector,
     required List<List<double>> references,
     required List<ReferencePhotoData> referencePhotos,
+    required List<ReferenceOriginalData> referenceOriginals,
   }) async {
     final keywayCode = _requireKeyway(profile.keywayCode);
     final manufacturer = _normalizeOptionalText(profile.manufacturer);
@@ -254,6 +278,28 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
         }
         profileId = existingId;
       }
+
+      // A profile is identified by its active pipeline only. Drop rows left
+      // behind by earlier pipeline versions so backups and storage do not
+      // accumulate stale descriptors that the UI never reads.
+      await (_db.delete(_db.keyReferencePhotos)..where(
+            (t) =>
+                t.profileId.equals(profileId) &
+                t.pipelineId.equals(pipelineId).not(),
+          ))
+          .go();
+      await (_db.delete(_db.keyReferenceSamples)..where(
+            (t) =>
+                t.profileId.equals(profileId) &
+                t.pipelineId.equals(pipelineId).not(),
+          ))
+          .go();
+      await (_db.delete(_db.profileEmbeddings)..where(
+            (t) =>
+                t.profileId.equals(profileId) &
+                t.pipelineId.equals(pipelineId).not(),
+          ))
+          .go();
 
       final updatedEmbedding =
           await (_db.update(_db.profileEmbeddings)..where(
@@ -328,6 +374,42 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
                 thumbnailJpeg: thumbnail,
                 diagnosticJpeg: Value<Uint8List?>(photo.diagnosticJpeg),
                 createdAtMs: photo.createdAtMs > 0 ? photo.createdAtMs : now,
+              ),
+            );
+      }
+
+      // Originals are keyed by profile + sample index, not by pipeline, so
+      // re-scans can always reuse them. New shots replace their index; existing
+      // shots keep their saved original; samples beyond the new count are
+      // trimmed.
+      await (_db.delete(_db.keyReferenceOriginals)..where(
+            (t) =>
+                t.profileId.equals(profileId) &
+                t.sampleIndex.isBiggerOrEqualValue(sampleCount),
+          ))
+          .go();
+      for (final original in referenceOriginals) {
+        await (_db.delete(_db.keyReferenceOriginals)..where(
+              (t) =>
+                  t.profileId.equals(profileId) &
+                  t.sampleIndex.equals(original.sampleIndex),
+            ))
+            .go();
+        await _db
+            .into(_db.keyReferenceOriginals)
+            .insert(
+              KeyReferenceOriginalsCompanion.insert(
+                profileId: profileId,
+                sampleIndex: original.sampleIndex,
+                jpeg: original.jpegBytes,
+                width: original.width,
+                height: original.height,
+                captureRegion: Value<String?>(
+                  original.captureRegion?.toJsonString(),
+                ),
+                createdAtMs: original.createdAtMs > 0
+                    ? original.createdAtMs
+                    : now,
               ),
             );
       }
@@ -432,6 +514,27 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
       );
     }
     return List<ReferenceLibraryItem>.unmodifiable(items);
+  }
+
+  @override
+  Future<List<ReferenceOriginalData>> readReferenceOriginals(
+    int profileId,
+  ) async {
+    final query = _db.select(_db.keyReferenceOriginals)
+      ..where((t) => t.profileId.equals(profileId))
+      ..orderBy([(t) => OrderingTerm.asc(t.sampleIndex)]);
+    final rows = await query.get();
+    return List<ReferenceOriginalData>.unmodifiable(<ReferenceOriginalData>[
+      for (final row in rows)
+        ReferenceOriginalData(
+          sampleIndex: row.sampleIndex,
+          jpegBytes: row.jpeg,
+          width: row.width,
+          height: row.height,
+          captureRegion: CaptureRegion.fromJsonString(row.captureRegion),
+          createdAtMs: row.createdAtMs,
+        ),
+    ]);
   }
 
   @override
@@ -678,6 +781,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
     final embeddings = await _db.select(_db.profileEmbeddings).get();
     final samples = await _db.select(_db.keyReferenceSamples).get();
     final photos = await _db.select(_db.keyReferencePhotos).get();
+    final originals = await _db.select(_db.keyReferenceOriginals).get();
     final memberships = <int, Set<int>>{};
     for (final member in members) {
       memberships
@@ -726,6 +830,18 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
             createdAtMs: row.createdAtMs,
           ),
       ],
+      originals: <SnapshotReferenceOriginal>[
+        for (final row in originals)
+          SnapshotReferenceOriginal(
+            profileId: row.profileId,
+            sampleIndex: row.sampleIndex,
+            jpegBytes: row.jpeg,
+            width: row.width,
+            height: row.height,
+            captureRegion: CaptureRegion.fromJsonString(row.captureRegion),
+            createdAtMs: row.createdAtMs,
+          ),
+      ],
     );
   }
 
@@ -733,6 +849,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
   Future<void> replaceCatalogSnapshot(CatalogSnapshot snapshot) async {
     await _db.transaction(() async {
       await _db.delete(_db.keyringMembers).go();
+      await _db.delete(_db.keyReferenceOriginals).go();
       await _db.delete(_db.keyReferencePhotos).go();
       await _db.delete(_db.keyReferenceSamples).go();
       await _db.delete(_db.profileEmbeddings).go();
@@ -823,6 +940,23 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
               ),
             );
       }
+      for (final original in snapshot.originals) {
+        await _db
+            .into(_db.keyReferenceOriginals)
+            .insert(
+              KeyReferenceOriginalsCompanion.insert(
+                profileId: original.profileId,
+                sampleIndex: original.sampleIndex,
+                jpeg: original.jpegBytes,
+                width: original.width,
+                height: original.height,
+                captureRegion: Value<String?>(
+                  original.captureRegion?.toJsonString(),
+                ),
+                createdAtMs: original.createdAtMs,
+              ),
+            );
+      }
     });
   }
 
@@ -831,6 +965,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
     await _db.transaction(() async {
       await _db.delete(_db.keyringMembers).go();
       await _db.delete(_db.keyrings).go();
+      await _db.delete(_db.keyReferenceOriginals).go();
       await _db.delete(_db.keyReferencePhotos).go();
       await _db.delete(_db.keyReferenceSamples).go();
       await _db.delete(_db.profileEmbeddings).go();

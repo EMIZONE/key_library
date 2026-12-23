@@ -18,6 +18,10 @@ class CapturedKeyResult {
     required this.embedding,
     this.thumbnailJpeg,
     this.diagnosticJpeg,
+    this.originalJpeg,
+    this.originalWidth,
+    this.originalHeight,
+    this.captureRegion,
   });
 
   final ProcessedKeyImage image;
@@ -28,6 +32,14 @@ class CapturedKeyResult {
 
   /// Debug overlay with the detected mask, blade window, and edge points.
   final Uint8List? diagnosticJpeg;
+
+  /// High-quality reference copy kept for future pipeline re-scans.
+  final Uint8List? originalJpeg;
+  final int? originalWidth;
+  final int? originalHeight;
+
+  /// Guide region used when the original was processed.
+  final CaptureRegion? captureRegion;
 }
 
 enum CaptureLifecycleStage { idle, starting, ready, paused, unavailable }
@@ -45,7 +57,8 @@ class CaptureController extends ChangeNotifier {
     this.analysisFrameInterval = 6,
     this.autoCooldown = const Duration(milliseconds: 4500),
     this.minimumAnalysisInterval = const Duration(milliseconds: 300),
-    bool autoCaptureEnabled = false,
+    this.defaultZoom = 2.0,
+    bool autoCaptureEnabled = true,
     bool captureAllowed = true,
     bool active = true,
   }) : _capture = capture,
@@ -65,6 +78,7 @@ class CaptureController extends ChangeNotifier {
   final int analysisFrameInterval;
   final Duration autoCooldown;
   final Duration minimumAnalysisInterval;
+  final double defaultZoom;
 
   final PreviewQualityAnalyzer _analyzer = PreviewQualityAnalyzer();
 
@@ -91,7 +105,7 @@ class CaptureController extends ChangeNotifier {
   bool _acceptedNotice = false;
   String? _acceptedMessage;
   Timer? _acceptedTimer;
-  double _zoom = 1.0;
+  double _zoom = 2.0;
   bool _torchOn = false;
   CaptureRegion? _captureRegion;
   DateTime _lastAnalysisAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -135,6 +149,8 @@ class CaptureController extends ChangeNotifier {
 
   bool get captureAllowed => _captureAllowed;
 
+  /// Current zoom level. Once camera controls are ready it starts at
+  /// [defaultZoom] (2x unless the device clamps it lower).
   double get zoom => _zoom;
 
   bool get torchOn => _torchOn;
@@ -293,6 +309,23 @@ class CaptureController extends ChangeNotifier {
       return;
     }
 
+    final controls = _controls;
+    if (controls != null) {
+      final target = defaultZoom
+          .clamp(controls.minimumZoom, controls.maximumZoom)
+          .toDouble();
+      try {
+        await controls.setZoom(target);
+        _zoom = target;
+      } on Object {
+        _zoom = controls.minimumZoom.isFinite ? controls.minimumZoom : 1.0;
+      }
+      if (_disposed || startGeneration != _lifecycleGeneration || !_active) {
+        return;
+      }
+    } else {
+      _zoom = 1.0;
+    }
     _stage = CaptureLifecycleStage.ready;
     _quality = const CaptureQuality(<CaptureIssue>[CaptureIssue.frameNotReady]);
     _analyzer.reset();
@@ -565,6 +598,10 @@ class CaptureController extends ChangeNotifier {
             embedding: embedding,
             thumbnailJpeg: outcome.thumbnailJpeg,
             diagnosticJpeg: outcome.diagnosticJpeg,
+            originalJpeg: outcome.originalJpeg,
+            originalWidth: outcome.originalWidth,
+            originalHeight: outcome.originalHeight,
+            captureRegion: _captureRegion,
           ),
         );
       } on Object catch (error) {

@@ -240,6 +240,14 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
           : widget.dependencies.extractor,
       onCaptured: _handleCaptured,
       allowAutoCapture: true,
+      autoCaptureEnabled:
+          widget.dependencies.settings?.autoCaptureEnabled ?? true,
+      onAutoCaptureChanged: (bool value) {
+        final settings = widget.dependencies.settings;
+        if (settings != null) {
+          unawaited(settings.setAutoCaptureEnabled(value));
+        }
+      },
       active: !_resultOpen,
       onOpenCatalog: widget.onOpenCatalog,
       onOpenSettings: hasSettings ? _openSettings : null,

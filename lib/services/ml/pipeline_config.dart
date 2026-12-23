@@ -22,8 +22,6 @@ import '../../domain/models/key_type.dart';
 /// cooler on-device scanning.
 class PipelineContract {
   static const String pipelineId = 'key-blade-geometry-v20.p1';
-  static const String preprocessingVersion =
-      'quality-gated-contrast-grouped-v20';
 
   /// Size of the rectified blade used by the teeth descriptor.
   static const int bladeInputSize = 384;
@@ -32,7 +30,6 @@ class PipelineContract {
   static const int dimensions = 768;
   static const int analysisSize = 768;
   static const double guideCropFraction = 0.86;
-  static const double keyFrameFraction = 0.86;
   static const int teethProfileColumns = 384;
   static const List<int> maskedBackgroundRgb = <int>[235, 235, 235];
 

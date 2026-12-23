@@ -26,6 +26,8 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       <int, Map<String, List<List<double>>>>{};
   final Map<int, Map<String, List<ReferencePhotoData>>> referencePhotos =
       <int, Map<String, List<ReferencePhotoData>>>{};
+  final Map<int, Map<int, ReferenceOriginalData>> referenceOriginals =
+      <int, Map<int, ReferenceOriginalData>>{};
   final Map<int, Keyring> keyrings = <int, Keyring>{};
   final Map<int, Set<int>> profileKeyrings = <int, Set<int>>{};
   final Map<String, String> appSettings = <String, String>{};
@@ -114,24 +116,22 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       updatedAtMs: nowMs++,
     );
     profiles[id] = saved;
-    embeddings.putIfAbsent(
-      id,
-      () => <String, EmbeddingVectorRow>{},
-    )[pipelineId] = EmbeddingVectorRow(
-      profileId: id,
-      pipelineId: pipelineId,
-      dimensions: dimensions,
-      sampleCount: sampleCount,
-      vector: List<double>.unmodifiable(vector),
-    );
-    referenceSamples.putIfAbsent(
-      id,
-      () => <String, List<List<double>>>{},
-    )[pipelineId] = List<List<double>>.generate(
-      sampleCount,
-      (_) => List<double>.unmodifiable(vector),
-      growable: false,
-    );
+    embeddings.putIfAbsent(id, () => <String, EmbeddingVectorRow>{})
+      ..removeWhere((pipeline, _) => pipeline != pipelineId)
+      ..[pipelineId] = EmbeddingVectorRow(
+        profileId: id,
+        pipelineId: pipelineId,
+        dimensions: dimensions,
+        sampleCount: sampleCount,
+        vector: List<double>.unmodifiable(vector),
+      );
+    referenceSamples.putIfAbsent(id, () => <String, List<List<double>>>{})
+      ..removeWhere((pipeline, _) => pipeline != pipelineId)
+      ..[pipelineId] = List<List<double>>.generate(
+        sampleCount,
+        (_) => List<double>.unmodifiable(vector),
+        growable: false,
+      );
     return saved;
   }
 
@@ -143,6 +143,8 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
     required List<double> centroid,
     required List<List<double>> references,
     List<ReferencePhotoData> referencePhotos = const <ReferencePhotoData>[],
+    List<ReferenceOriginalData> referenceOriginals =
+        const <ReferenceOriginalData>[],
   }) async {
     if (!isUnitNorm(centroid)) {
       throw ArgumentError('Test repository requires a unit centroid.');
@@ -168,29 +170,48 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       updatedAtMs: nowMs++,
     );
     profiles[id] = saved;
-    embeddings.putIfAbsent(
-      id,
-      () => <String, EmbeddingVectorRow>{},
-    )[pipelineId] = EmbeddingVectorRow(
-      profileId: id,
-      pipelineId: pipelineId,
-      dimensions: dimensions,
-      sampleCount: references.length,
-      vector: List<double>.unmodifiable(centroid),
-    );
-    referenceSamples.putIfAbsent(
-      id,
-      () => <String, List<List<double>>>{},
-    )[pipelineId] = <List<double>>[
-      for (final reference in references) List<double>.unmodifiable(reference),
-    ];
+    embeddings.putIfAbsent(id, () => <String, EmbeddingVectorRow>{})
+      ..removeWhere((pipeline, _) => pipeline != pipelineId)
+      ..[pipelineId] = EmbeddingVectorRow(
+        profileId: id,
+        pipelineId: pipelineId,
+        dimensions: dimensions,
+        sampleCount: references.length,
+        vector: List<double>.unmodifiable(centroid),
+      );
+    referenceSamples.putIfAbsent(id, () => <String, List<List<double>>>{})
+      ..removeWhere((pipeline, _) => pipeline != pipelineId)
+      ..[pipelineId] = <List<double>>[
+        for (final reference in references)
+          List<double>.unmodifiable(reference),
+      ];
     this.referencePhotos.putIfAbsent(
+        id,
+        () => <String, List<ReferencePhotoData>>{},
+      )
+      ..removeWhere((pipeline, _) => pipeline != pipelineId)
+      ..[pipelineId] = List<ReferencePhotoData>.unmodifiable(referencePhotos);
+    final originals = referenceOriginals
+        .where((o) => o.sampleIndex < references.length)
+        .toList(growable: false);
+    final storedOriginals = this.referenceOriginals.putIfAbsent(
       id,
-      () => <String, List<ReferencePhotoData>>{},
-    )[pipelineId] = List<ReferencePhotoData>.unmodifiable(
-      referencePhotos,
+      () => <int, ReferenceOriginalData>{},
     );
+    storedOriginals.removeWhere((index, _) => index >= references.length);
+    for (final original in originals) {
+      storedOriginals[original.sampleIndex] = original;
+    }
     return saved;
+  }
+
+  @override
+  Future<List<ReferenceOriginalData>> readReferenceOriginals(
+    int profileId,
+  ) async {
+    final stored = referenceOriginals[profileId] ?? const {};
+    final indices = stored.keys.toList()..sort();
+    return <ReferenceOriginalData>[for (final i in indices) stored[i]!];
   }
 
   @override
@@ -265,6 +286,7 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
     embeddings.remove(id);
     referenceSamples.remove(id);
     referencePhotos.remove(id);
+    referenceOriginals.remove(id);
     profileKeyrings.remove(id);
     for (final members in profileKeyrings.values) {
       members.remove(id);
@@ -425,6 +447,24 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
         }
       }
     }
+    final originals = <SnapshotReferenceOriginal>[];
+    for (final entry in referenceOriginals.entries) {
+      final indices = entry.value.keys.toList()..sort();
+      for (final index in indices) {
+        final original = entry.value[index]!;
+        originals.add(
+          SnapshotReferenceOriginal(
+            profileId: entry.key,
+            sampleIndex: original.sampleIndex,
+            jpegBytes: original.jpegBytes,
+            width: original.width,
+            height: original.height,
+            captureRegion: original.captureRegion,
+            createdAtMs: original.createdAtMs,
+          ),
+        );
+      }
+    }
     return CatalogSnapshot(
       profiles: profiles.values.toList(growable: false),
       keyrings: keyrings.values.toList(growable: false),
@@ -435,6 +475,7 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       embeddings: embeddings,
       samples: samples,
       photos: photos,
+      originals: originals,
     );
   }
 
@@ -444,6 +485,7 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
     embeddings.clear();
     referenceSamples.clear();
     referencePhotos.clear();
+    referenceOriginals.clear();
     keyrings.clear();
     profileKeyrings.clear();
     for (final profile in snapshot.profiles) {
@@ -511,6 +553,19 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
           pipeline.key: pipeline.value,
       };
     }
+    for (final original in snapshot.originals) {
+      referenceOriginals.putIfAbsent(
+        original.profileId,
+        () => <int, ReferenceOriginalData>{},
+      )[original.sampleIndex] = ReferenceOriginalData(
+        sampleIndex: original.sampleIndex,
+        jpegBytes: original.jpegBytes,
+        width: original.width,
+        height: original.height,
+        captureRegion: original.captureRegion,
+        createdAtMs: original.createdAtMs,
+      );
+    }
   }
 
   @override
@@ -519,6 +574,7 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
     embeddings.clear();
     referenceSamples.clear();
     referencePhotos.clear();
+    referenceOriginals.clear();
     keyrings.clear();
     profileKeyrings.clear();
   }

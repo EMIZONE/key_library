@@ -27,6 +27,9 @@ class WorkerDimpleImagePreprocessor implements ImagePreprocessor {
         image,
         thumbnailJpeg: result.thumbnailJpeg,
         diagnosticJpeg: result.diagnosticJpeg,
+        originalJpeg: result.originalJpeg,
+        originalWidth: result.originalWidth,
+        originalHeight: result.originalHeight,
       );
     }
     return PreprocessFailure(CaptureQuality(result.issues));

@@ -164,10 +164,7 @@ void main() {
       expect(find.text('Referencia guardada'), findsOneWidget);
       expect(find.text('Mayores diferencias'), findsOneWidget);
       expect(
-        find.text(
-          'Vista ligeramente suavizada · Escala vertical exagerada · '
-          'Solo geometría, no es una foto',
-        ),
+        find.byKey(const ValueKey<String>('teeth-comparison-note')),
         findsOneWidget,
       );
       expect(

@@ -26,7 +26,7 @@ void main() {
       await db.close();
     });
 
-    test('creates the v7 schema with foreign keys enabled', () async {
+    test('creates the v8 schema with foreign keys enabled', () async {
       final foreignKeys = await db
           .customSelect('PRAGMA foreign_keys')
           .getSingle();
@@ -35,7 +35,7 @@ void main() {
       final userVersion = await db
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(userVersion.data.values.single, 7);
+      expect(userVersion.data.values.single, 8);
 
       final entities = await db
           .customSelect(
@@ -60,6 +60,7 @@ void main() {
           ('index', 'ux_reference_samples_lookup', 'key_reference_samples'),
           ('table', 'app_settings', 'app_settings'),
           ('table', 'key_profiles', 'key_profiles'),
+          ('table', 'key_reference_originals', 'key_reference_originals'),
           ('table', 'key_reference_photos', 'key_reference_photos'),
           ('table', 'key_reference_samples', 'key_reference_samples'),
           ('table', 'keyring_members', 'keyring_members'),
@@ -247,7 +248,7 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final file = File(p.join(directory.path, 'newer.sqlite'));
       final legacy = sqlite.sqlite3.open(file.path);
-      legacy.execute('PRAGMA user_version = 8');
+      legacy.execute('PRAGMA user_version = 9');
       legacy.close();
 
       final newer = KeyLibraryDatabase.openFile(file);
@@ -258,7 +259,7 @@ void main() {
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            'Database downgrade 8 -> 7 is not supported.',
+            'Database downgrade 9 -> 8 is not supported.',
           ),
         ),
       );
@@ -351,7 +352,7 @@ void main() {
       final userVersion = await db
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(userVersion.data.values.single, 7);
+      expect(userVersion.data.values.single, 8);
       final foreignKeys = await db
           .customSelect('PRAGMA foreign_keys')
           .getSingle();
@@ -410,7 +411,7 @@ void main() {
             .single['c'],
         1,
       );
-      expect(reopened.userVersion, 7);
+      expect(reopened.userVersion, 8);
     });
   });
 }

@@ -204,6 +204,37 @@ class ScanHistoryEntries extends Table {
   BlobColumn get diagnosticJpeg => blob().nullable().named('diagnostic_jpeg')();
 }
 
+/// Persistent high-quality originals kept for automatic pipeline re-scans.
+///
+/// Keyed by profile and sample index only (not by pipeline) so the same
+/// immutable JPEG can be processed again when the scanner pipeline changes.
+@DataClassName('KeyReferenceOriginalRow')
+class KeyReferenceOriginals extends Table {
+  @override
+  String get tableName => 'key_reference_originals';
+
+  IntColumn get profileId => integer()
+      .named('profile_id')
+      .references(KeyProfiles, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get sampleIndex => integer()
+      .named('sample_index')
+      .check(const CustomExpression<bool>('sample_index BETWEEN 0 AND 4'))();
+
+  BlobColumn get jpeg => blob().named('jpeg')();
+
+  IntColumn get width => integer().named('width')();
+
+  IntColumn get height => integer().named('height')();
+
+  TextColumn get captureRegion => text().nullable().named('capture_region')();
+
+  IntColumn get createdAtMs => integer().named('created_at_ms')();
+
+  @override
+  Set<Column> get primaryKey => {profileId, sampleIndex};
+}
+
 /// Persistent low-resolution photos for accepted reference samples.
 ///
 /// Unlike scan history, these rows live for the lifetime of the key profile

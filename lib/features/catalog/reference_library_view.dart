@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_page_route.dart';
@@ -5,6 +6,7 @@ import '../../app/motion.dart';
 import '../../domain/models/reference_library_item.dart';
 import '../../domain/models/teeth_profile.dart';
 import '../../l10n/app_strings.dart';
+import '../../services/ml/teeth_profile_chart.dart';
 import '../identify/teeth_comparison.dart';
 
 /// Grid of saved reference photos shown on a key profile.
@@ -299,6 +301,26 @@ class _ReferencePhotoViewerScreenState
     );
   }
 
+  Future<void> _saveProfileChart(TeethProfile profile) async {
+    final s = AppStrings.of(context);
+    try {
+      final bytes = await renderTeethProfileChartPng(profile);
+      final name =
+          'perfil_${widget.item.sampleIndex + 1}_${DateTime.now().millisecondsSinceEpoch}.png';
+      await FilePicker.saveFile(
+        dialogTitle: s.t('Guardar imagen de la gráfica'),
+        fileName: name,
+        mimeType: 'image/png',
+        bytes: bytes,
+      );
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(s.t('No se pudo guardar la imagen.'))),
+      );
+    }
+  }
+
   Widget _buildContent(BuildContext context, ReferenceLibraryItem item) {
     if (_tab == 0) {
       if (!item.hasPhoto) return const SizedBox.shrink();
@@ -364,11 +386,24 @@ class _ReferencePhotoViewerScreenState
         ),
       );
     }
+    final drawableProfile = profile;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[TeethProfileChart(profile: profile)],
+        children: <Widget>[
+          TeethProfileChart(profile: drawableProfile),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey<String>('save-profile-chart-image'),
+              onPressed: () => _saveProfileChart(drawableProfile),
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: Text(AppStrings.of(context).t('Guardar imagen')),
+            ),
+          ),
+        ],
       ),
     );
   }

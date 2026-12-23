@@ -1,5 +1,26 @@
 import 'dart:typed_data';
 
+import 'capture_region.dart';
+
+/// Persistent high-quality original kept for automatic pipeline re-scans.
+class ReferenceOriginalData {
+  const ReferenceOriginalData({
+    required this.sampleIndex,
+    required this.jpegBytes,
+    required this.width,
+    required this.height,
+    required this.createdAtMs,
+    this.captureRegion,
+  });
+
+  final int sampleIndex;
+  final Uint8List jpegBytes;
+  final int width;
+  final int height;
+  final CaptureRegion? captureRegion;
+  final int createdAtMs;
+}
+
 /// One accepted reference sample together with its saved small photo.
 ///
 /// Reference photos live for the lifetime of the key profile and are removed

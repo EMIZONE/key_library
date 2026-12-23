@@ -17,17 +17,20 @@ void main() {
       expect(controller.lockEnabled, isFalse);
       expect(controller.biometricEnabled, isFalse);
       expect(controller.betaFeaturesEnabled, isFalse);
+      expect(controller.autoCaptureEnabled, isTrue);
 
       await controller.setTheme(AppThemePreference.dark);
       await controller.setLanguage(AppLanguagePreference.en);
       await controller.setLockEnabled(true);
       await controller.setBiometricEnabled(true);
       await controller.setBetaFeaturesEnabled(true);
+      await controller.setAutoCaptureEnabled(false);
       expect(controller.themeMode, ThemeMode.dark);
       expect(controller.locale, const Locale('en'));
       expect(controller.lockEnabled, isTrue);
       expect(controller.biometricEnabled, isTrue);
       expect(controller.betaFeaturesEnabled, isTrue);
+      expect(controller.autoCaptureEnabled, isFalse);
 
       // Disabling the lock also disables biometrics.
       await controller.setLockEnabled(false);
@@ -41,6 +44,7 @@ void main() {
       expect(reloaded.lockEnabled, isFalse);
       expect(reloaded.biometricEnabled, isFalse);
       expect(reloaded.betaFeaturesEnabled, isTrue);
+      expect(reloaded.autoCaptureEnabled, isFalse);
     },
   );
 }

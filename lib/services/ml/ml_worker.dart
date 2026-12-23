@@ -130,6 +130,11 @@ void keyMlWorkerMain(List<Object?> args) {
             'diagnosticJpeg': _workerTransfer(
               outcome.diagnosticJpeg ?? Uint8List(0),
             ),
+            'originalJpeg': _workerTransfer(
+              outcome.originalJpeg ?? Uint8List(0),
+            ),
+            'originalWidth': outcome.originalWidth,
+            'originalHeight': outcome.originalHeight,
             'spineSide': outcome.image.spineSide.name,
             'token': token,
           });
@@ -175,6 +180,11 @@ void keyMlWorkerMain(List<Object?> args) {
             'diagnosticJpeg': _workerTransfer(
               outcome.diagnosticJpeg ?? Uint8List(0),
             ),
+            'originalJpeg': _workerTransfer(
+              outcome.originalJpeg ?? Uint8List(0),
+            ),
+            'originalWidth': outcome.originalWidth,
+            'originalHeight': outcome.originalHeight,
             'token': token,
           });
         } else {

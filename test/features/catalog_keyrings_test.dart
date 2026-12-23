@@ -106,11 +106,7 @@ void main() {
           _unitOf(PipelineContract.dimpleDimensions),
         ],
       );
-      final controller = CatalogController(
-        repository: repository,
-        pipelineId: PipelineContract.pipelineId,
-        dimensions: PipelineContract.dimensions,
-      );
+      final controller = CatalogController(repository: repository);
       await controller.load();
       expect(controller.missingEmbeddingCount, 0);
       expect(controller.profiles.map((p) => p.keywayCode), contains('PUNTOS'));

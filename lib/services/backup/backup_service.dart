@@ -3,13 +3,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../data/repositories/float32_blob_codec.dart';
+import '../../domain/models/capture_region.dart';
 import '../../domain/models/catalog_snapshot.dart';
 import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/scan_history_entry.dart';
+import '../../domain/models/teeth_profile.dart';
 import '../../domain/ports/key_profile_repository.dart';
 import '../../domain/ports/scan_history_repository.dart';
+import '../ml/pipeline_config.dart';
+import '../ml/teeth_profile_chart.dart';
 
 class BackupSummary {
   const BackupSummary({
@@ -34,7 +38,8 @@ class BackupService {
        _historyRepository = historyRepository;
 
   static const String format = 'key-library-backup';
-  static const int version = 1;
+  static const int version = 2;
+  static const Set<int> supportedVersions = <int>{1, 2};
 
   final KeyProfileRepository _repository;
   final ScanHistoryRepository _historyRepository;
@@ -42,6 +47,26 @@ class BackupService {
   Future<Uint8List> exportBackupBytes() async {
     final snapshot = await _repository.exportCatalogSnapshot();
     final history = await _historyRepository.exportAll();
+    final charts = <Map<String, Object?>>[];
+    for (final sample in snapshot.samples) {
+      if (sample.pipelineId != PipelineContract.pipelineId ||
+          sample.vector.length < 16) {
+        continue;
+      }
+      try {
+        final png = await renderTeethProfileChartPng(
+          TeethProfile.fromDescriptor(sample.vector),
+        );
+        charts.add(<String, Object?>{
+          'profileId': sample.profileId,
+          'pipelineId': sample.pipelineId,
+          'sampleIndex': sample.sampleIndex,
+          'png': base64Encode(png),
+        });
+      } on Object {
+        // Chart snapshots are diagnostic evidence; never block the backup.
+      }
+    }
     final data = <String, Object?>{
       'format': format,
       'version': version,
@@ -107,6 +132,19 @@ class BackupService {
             'createdAtMs': photo.createdAtMs,
           },
       ],
+      'originals': <Map<String, Object?>>[
+        for (final original in snapshot.originals)
+          <String, Object?>{
+            'profileId': original.profileId,
+            'sampleIndex': original.sampleIndex,
+            'jpeg': base64Encode(original.jpegBytes),
+            'width': original.width,
+            'height': original.height,
+            'captureRegion': original.captureRegion?.toJsonString(),
+            'createdAtMs': original.createdAtMs,
+          },
+      ],
+      'charts': charts,
       'history': <Map<String, Object?>>[
         for (final entry in history)
           <String, Object?>{
@@ -137,7 +175,9 @@ class BackupService {
     } on Object {
       throw const FormatException('Invalid backup file.');
     }
-    if (root['format'] != format || root['version'] != version) {
+    if (root['format'] != format ||
+        root['version'] is! int ||
+        !supportedVersions.contains(root['version'])) {
       throw const FormatException('Unsupported backup format.');
     }
     try {
@@ -255,6 +295,23 @@ class BackupService {
         ),
       );
     }
+    final originals = <SnapshotReferenceOriginal>[];
+    for (final raw in _list(root['originals'])) {
+      final map = _map(raw);
+      originals.add(
+        SnapshotReferenceOriginal(
+          profileId: _int(map['profileId']),
+          sampleIndex: _int(map['sampleIndex']),
+          jpegBytes: base64Decode(_string(map['jpeg'])),
+          width: _int(map['width']),
+          height: _int(map['height']),
+          captureRegion: CaptureRegion.fromJsonString(
+            map['captureRegion'] as String?,
+          ),
+          createdAtMs: _int(map['createdAtMs']),
+        ),
+      );
+    }
     return CatalogSnapshot(
       profiles: profiles,
       keyrings: keyrings,
@@ -262,6 +319,7 @@ class BackupService {
       embeddings: embeddings,
       samples: samples,
       photos: photos,
+      originals: originals,
     );
   }
 

@@ -20,8 +20,8 @@ class MatchThresholds {
   /// (calibrated) scale of the channel descriptor. Set on 2026-12-20 from
   /// real captures of four dimple keys: with the outlier-robust reference
   /// scorer, the correct key scored 0.516-0.967 while closer margins stayed
-  /// below the ambiguity limit; revisit after the v5 band/resolution change
-  /// with fresh captures.
+  /// below the ambiguity limit; revisit with fresh captures if the dimple
+  /// pipeline changes.
   static const MatchThresholds dimple = MatchThresholds(
     minTopScore: 0.50,
     minTopTwoMargin: 0.06,

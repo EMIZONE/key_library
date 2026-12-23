@@ -6,13 +6,8 @@ import '../../domain/ports/key_profile_repository.dart';
 import '../../services/ml/pipeline_config.dart';
 
 class CatalogController extends ChangeNotifier {
-  CatalogController({
-    required KeyProfileRepository repository,
-    // Kept for backwards compatibility; per-profile pipelines are resolved
-    // from each key's KeyType when loading.
-    required String pipelineId,
-    required int dimensions,
-  }) : _repository = repository;
+  CatalogController({required KeyProfileRepository repository})
+    : _repository = repository;
 
   final KeyProfileRepository _repository;
 
@@ -50,7 +45,7 @@ class CatalogController extends ChangeNotifier {
       final keyrings = await _repository.listKeyrings();
       final memberships = await _repository.readAllProfileKeyrings();
       // Each key must be checked against its own geometry pipeline: dimple
-      // keys live under key-dimple-v4 while teeth keys use the blade pipeline.
+      // keys and teeth keys use different descriptors.
       var missing = 0;
       for (final profile in profiles) {
         final id = profile.id;
