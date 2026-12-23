@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/motion.dart';
+import '../../domain/models/key_profile.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/match_result.dart';
 import '../../domain/models/teeth_profile.dart';
@@ -8,13 +9,14 @@ import '../../l10n/app_strings.dart';
 import '../catalog/key_organization.dart';
 import 'teeth_comparison.dart';
 
-class MatchResultsSheet extends StatelessWidget {
+class MatchResultsSheet extends StatefulWidget {
   const MatchResultsSheet({
     super.key,
     required this.result,
     required this.onAddReference,
     this.queryProfile,
     this.keyringsByProfile = const <int, List<Keyring>>{},
+    this.onViewKey,
   });
 
   final MatchResult result;
@@ -26,12 +28,48 @@ class MatchResultsSheet extends StatelessWidget {
   /// Current keyrings for each candidate profile id.
   final Map<int, List<Keyring>> keyringsByProfile;
 
+  /// Opens the candidate's profile so its reference photos can be inspected.
+  final Future<void> Function(KeyProfile profile)? onViewKey;
+
+  @override
+  State<MatchResultsSheet> createState() => _MatchResultsSheetState();
+}
+
+class _MatchResultsSheetState extends State<MatchResultsSheet> {
+  bool _showSimilar = false;
+
+  Widget _candidateCard(int index) {
+    final result = widget.result;
+    final candidate = result.candidates[index];
+    return MotionReveal(
+      key: ValueKey<String>('match-reveal-$index'),
+      index: index,
+      duration: AppMotion.slow,
+      child: _CandidateCard(
+        candidate: candidate,
+        rank: index + 1,
+        queryProfile: widget.queryProfile,
+        keyrings:
+            widget.keyringsByProfile[candidate.profile.id] ?? const <Keyring>[],
+        onViewKey: widget.onViewKey == null
+            ? null
+            : () => widget.onViewKey!(candidate.profile),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final s = AppStrings.of(context);
+    final result = widget.result;
     final title = _title(s);
     final description = _description(s);
+    final collapseSimilar =
+        result.status == MatchStatus.matched && result.candidates.length > 1;
+    final visibleCount = collapseSimilar && !_showSimilar
+        ? 1
+        : result.candidates.length;
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -49,26 +87,34 @@ class MatchResultsSheet extends StatelessWidget {
             Text(description, style: theme.textTheme.bodyMedium),
             if (result.candidates.isNotEmpty) ...<Widget>[
               const SizedBox(height: 16),
-              for (var i = 0; i < result.candidates.length; i++)
-                MotionReveal(
-                  key: ValueKey<String>('match-reveal-$i'),
-                  index: i,
-                  duration: AppMotion.slow,
-                  child: _CandidateCard(
-                    candidate: result.candidates[i],
-                    rank: i + 1,
-                    queryProfile: queryProfile,
-                    keyrings:
-                        keyringsByProfile[result.candidates[i].profile.id] ??
-                        const <Keyring>[],
+              for (var i = 0; i < visibleCount; i++) _candidateCard(i),
+              if (collapseSimilar) ...<Widget>[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const ValueKey<String>('toggle-similar-candidates'),
+                    onPressed: () =>
+                        setState(() => _showSimilar = !_showSimilar),
+                    icon: Icon(
+                      _showSimilar ? Icons.expand_less : Icons.expand_more,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _showSimilar
+                          ? s.t('Ocultar similares')
+                          : s.tf('Ver similares ({count})', <String, Object?>{
+                              'count': result.candidates.length - 1,
+                            }),
+                    ),
                   ),
                 ),
+              ],
             ],
             const SizedBox(height: 16),
             if (result.status == MatchStatus.emptyCatalog ||
                 result.status == MatchStatus.reEnrollmentRequired)
               FilledButton.icon(
-                onPressed: onAddReference,
+                onPressed: widget.onAddReference,
                 icon: const Icon(Icons.add),
                 label: Text(
                   result.status == MatchStatus.emptyCatalog
@@ -90,7 +136,7 @@ class MatchResultsSheet extends StatelessWidget {
   }
 
   String _title(AppStrings s) {
-    switch (result.status) {
+    switch (widget.result.status) {
       case MatchStatus.emptyCatalog:
         return s.t('Aún no hay llaves de referencia');
       case MatchStatus.reEnrollmentRequired:
@@ -98,16 +144,16 @@ class MatchResultsSheet extends StatelessWidget {
       case MatchStatus.matched:
         return s.t('Mejor coincidencia');
       case MatchStatus.noConfidentMatch:
-        return result.candidates.isEmpty
+        return widget.result.candidates.isEmpty
             ? s.t('Sin coincidencia fiable')
-            : result.isAmbiguous
+            : widget.result.isAmbiguous
             ? s.t('Coincidencias posibles')
             : s.t('Sugerencias ordenadas');
     }
   }
 
   String _description(AppStrings s) {
-    switch (result.status) {
+    switch (widget.result.status) {
       case MatchStatus.emptyCatalog:
         return s.t(
           'Añade algunas llaves de referencia al catálogo local antes de identificar una llave.',
@@ -115,19 +161,19 @@ class MatchResultsSheet extends StatelessWidget {
       case MatchStatus.reEnrollmentRequired:
         return s.tf(
           'Hay {count} llaves de referencia, pero ninguna se puede buscar con el modelo actual. Vuelve a enrolarlas desde el catálogo.',
-          <String, Object?>{'count': result.catalogCount},
+          <String, Object?>{'count': widget.result.catalogCount},
         );
       case MatchStatus.matched:
         return s.t(
           'Es una sugerencia visual del catálogo, no prueba de identidad exacta ni de compatibilidad con la cerradura. Verifica el código de la llave.',
         );
       case MatchStatus.noConfidentMatch:
-        if (result.candidates.isEmpty) {
+        if (widget.result.candidates.isEmpty) {
           return s.t(
             'No se encontró ninguna llave de referencia parecida. Repite la foto con luz uniforme y la llave completa dentro de la guía.',
           );
         }
-        if (result.isAmbiguous) {
+        if (widget.result.isAmbiguous) {
           return s.t(
             'Varias llaves de referencia se parecen mucho desde este ángulo. Prueba otro ángulo o gira la llave y verifica el código antes de decidir.',
           );
@@ -145,12 +191,14 @@ class _CandidateCard extends StatefulWidget {
     required this.rank,
     required this.queryProfile,
     required this.keyrings,
+    this.onViewKey,
   });
 
   final MatchCandidate candidate;
   final int rank;
   final TeethProfile? queryProfile;
   final List<Keyring> keyrings;
+  final VoidCallback? onViewKey;
 
   @override
   State<_CandidateCard> createState() => _CandidateCardState();
@@ -306,6 +354,18 @@ class _CandidateCardState extends State<_CandidateCard> {
                 ),
               ],
             ),
+            if (widget.onViewKey != null) ...<Widget>[
+              const SizedBox(height: 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey<String>('view-key-${profile.id ?? rank}'),
+                  onPressed: widget.onViewKey,
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: Text(s.t('Ver llave')),
+                ),
+              ),
+            ],
             if (hasComparison) ...<Widget>[
               const SizedBox(height: 2),
               Align(

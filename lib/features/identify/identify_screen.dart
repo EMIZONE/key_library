@@ -6,12 +6,14 @@ import '../../app/app_dependencies.dart';
 import '../../app/app_page_route.dart';
 import '../../app/motion.dart';
 import '../../domain/models/capture_quality.dart';
+import '../../domain/models/key_profile.dart';
 import '../../domain/models/key_type.dart';
 import '../../domain/models/keyring.dart';
 import '../../domain/models/match_result.dart';
 import '../../domain/models/scan_history_entry.dart';
 import '../../domain/ports/camera_capture.dart';
 import '../capture/camera_feedback.dart';
+import '../catalog/profile_detail_screen.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/ml/pipeline_config.dart';
 import '../capture/capture_controller.dart';
@@ -111,6 +113,19 @@ class _IdentifyScreenState extends State<IdentifyScreen> {
             result: result,
             queryProfile: _identifyController.queryProfile,
             keyringsByProfile: keyringsByProfile,
+            onViewKey: (KeyProfile profile) async {
+              final profileId = profile.id;
+              if (profileId == null) return;
+              await Navigator.of(context).push<void>(
+                AppPageRoute<void>(
+                  builder: (BuildContext context) => ProfileDetailScreen(
+                    dependencies: widget.dependencies,
+                    profileId: profileId,
+                    initialProfile: profile,
+                  ),
+                ),
+              );
+            },
             onAddReference: () {
               Navigator.of(sheetContext).pop();
               widget.onOpenCatalog();

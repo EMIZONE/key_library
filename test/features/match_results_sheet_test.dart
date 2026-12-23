@@ -42,6 +42,7 @@ Future<void> _pumpSheet(
   MatchResult result, {
   TeethProfile? queryProfile,
   Map<int, List<Keyring>> keyringsByProfile = const <int, List<Keyring>>{},
+  Future<void> Function(KeyProfile profile)? onViewKey,
 }) {
   return tester.pumpWidget(
     MaterialApp(
@@ -50,6 +51,7 @@ Future<void> _pumpSheet(
           result: result,
           queryProfile: queryProfile,
           keyringsByProfile: keyringsByProfile,
+          onViewKey: onViewKey,
           onAddReference: () {},
         ),
       ),
@@ -123,7 +125,9 @@ void main() {
     );
     expect(find.text('Mejor coincidencia'), findsOneWidget);
     expect(find.text('94%'), findsOneWidget);
-    expect(find.text('Similitud'), findsNWidgets(2));
+    expect(find.text('Similitud'), findsOneWidget);
+    expect(find.text('KW-2'), findsNothing);
+    expect(find.text('Ver similares (1)'), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('match-percentage-1')),
       findsOneWidget,
@@ -134,6 +138,13 @@ void main() {
       find.byKey(const ValueKey<String>('teeth-comparison-chart')),
       findsNothing,
     );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('toggle-similar-candidates')),
+    );
+    await tester.pump();
+    expect(find.text('KW-2'), findsOneWidget);
+    expect(find.text('72%'), findsOneWidget);
+    expect(find.text('Ocultar similares'), findsOneWidget);
   });
 
   testWidgets(
@@ -148,7 +159,9 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Ocultar dientes'), findsOneWidget);
-      expect(find.text('Comparar dientes'), findsOneWidget);
+      // The second candidate stays folded behind "Ver similares".
+      expect(find.text('Comparar dientes'), findsNothing);
+      expect(find.text('Ver similares (1)'), findsOneWidget);
       expect(find.text('Referencia más cercana: Ref 2 · 95%'), findsOneWidget);
       expect(
         find.text(
@@ -199,6 +212,14 @@ void main() {
         find.byKey(const ValueKey<String>('teeth-comparison-2')),
         findsNothing,
       );
+      // Additional similar keys stay folded behind the toggle when the top
+      // candidate is a confident match.
+      final similarToggle = find.byKey(
+        const ValueKey<String>('toggle-similar-candidates'),
+      );
+      await tester.ensureVisible(similarToggle);
+      await tester.tap(similarToggle);
+      await tester.pumpAndSettle();
       final secondToggle = find.byKey(
         const ValueKey<String>('toggle-teeth-comparison-2'),
       );
@@ -342,6 +363,29 @@ void main() {
     expect(find.text('Coincidencias posibles'), findsNothing);
     expect(find.textContaining('Varias llaves de referencia'), findsNothing);
     expect(find.textContaining('Sin coincidencia fiable'), findsOneWidget);
+  });
+
+  testWidgets('view key button opens the candidate key for photo review', (
+    tester,
+  ) async {
+    KeyProfile? opened;
+    await _pumpSheet(
+      tester,
+      MatchResult(
+        status: MatchStatus.noConfidentMatch,
+        candidates: <MatchCandidate>[
+          MatchCandidate(profile: _profile(1), score: 0.52),
+          MatchCandidate(profile: _profile(2), score: 0.48),
+        ],
+      ),
+      onViewKey: (KeyProfile profile) async {
+        opened = profile;
+      },
+    );
+    expect(find.text('Ver llave'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey<String>('view-key-1')));
+    await tester.pump();
+    expect(opened?.id, 1);
   });
 
   testWidgets('best match shows the keyring names of the winning key', (

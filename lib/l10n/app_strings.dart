@@ -578,6 +578,9 @@ const Map<String, String> _en = <String, String>{
       'Align scan with saved reference',
   'Contorno completo sin suavizar · Proporciones reales · Solo geometría, no es una foto':
       'Full unsmoothed contour · True proportions · Geometry only, not a photo',
+  'Ver llave': 'View key',
+  'Ver similares ({count})': 'Show similar keys ({count})',
+  'Ocultar similares': 'Hide similar keys',
   'Mover llave de «{from}» a «{to}»': 'Move key from “{from}” to “{to}”',
   '¿Quieres copiar la llave a «{to}» o moverla? Al moverla dejará de estar en «{from}».':
       'Do you want to copy the key to “{to}” or move it? Moving removes it from “{from}”.',
