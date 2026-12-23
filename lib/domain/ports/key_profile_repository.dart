@@ -118,6 +118,10 @@ abstract class KeyProfileRepository {
   /// Deletes only the keyring grouping; member keys are never deleted.
   Future<void> deleteKeyring(int id);
 
+  /// Persists the catalog order of keyrings; ids not listed keep their order
+  /// after the listed ones.
+  Future<void> reorderKeyrings(List<int> orderedIds);
+
   /// Returns every profile's keyring memberships: profile id -> keyring ids.
   Future<Map<int, Set<int>>> readAllProfileKeyrings();
 

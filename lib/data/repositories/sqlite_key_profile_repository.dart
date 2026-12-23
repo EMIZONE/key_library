@@ -589,6 +589,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
   Future<List<Keyring>> listKeyrings() async {
     final query = _db.select(_db.keyrings)
       ..orderBy([
+        (t) => OrderingTerm.asc(t.sortOrder),
         (t) => OrderingTerm.asc(t.createdAtMs),
         (t) => OrderingTerm.asc(t.id),
       ]);
@@ -600,23 +601,52 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
   Future<Keyring> createKeyring({required String name, int? colorValue}) async {
     final trimmed = _requireKeyringName(name);
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final id = await _db
-        .into(_db.keyrings)
-        .insert(
-          KeyringsCompanion.insert(
-            name: trimmed,
-            colorValue: Value<int?>(colorValue),
-            createdAtMs: now,
-            updatedAtMs: now,
-          ),
+    return _db.transaction(() async {
+      final existing = await _db.select(_db.keyrings).get();
+      var nextOrder = 0;
+      for (final row in existing) {
+        if (row.sortOrder >= nextOrder) nextOrder = row.sortOrder + 1;
+      }
+      final id = await _db
+          .into(_db.keyrings)
+          .insert(
+            KeyringsCompanion.insert(
+              name: trimmed,
+              colorValue: Value<int?>(colorValue),
+              sortOrder: Value<int>(nextOrder),
+              createdAtMs: now,
+              updatedAtMs: now,
+            ),
+          );
+      return Keyring(
+        id: id,
+        name: trimmed,
+        colorValue: colorValue,
+        sortOrder: nextOrder,
+        createdAtMs: now,
+        updatedAtMs: now,
+      );
+    });
+  }
+
+  @override
+  Future<void> reorderKeyrings(List<int> orderedIds) async {
+    await _db.transaction(() async {
+      final rows = await _db.select(_db.keyrings).get();
+      final known = <int>{for (final row in rows) row.id};
+      var order = 0;
+      for (final id in orderedIds) {
+        if (!known.remove(id)) continue;
+        await (_db.update(_db.keyrings)..where((t) => t.id.equals(id))).write(
+          KeyringsCompanion(sortOrder: Value<int>(order++)),
         );
-    return Keyring(
-      id: id,
-      name: trimmed,
-      colorValue: colorValue,
-      createdAtMs: now,
-      updatedAtMs: now,
-    );
+      }
+      for (final id in known) {
+        await (_db.update(_db.keyrings)..where((t) => t.id.equals(id))).write(
+          KeyringsCompanion(sortOrder: Value<int>(order++)),
+        );
+      }
+    });
   }
 
   @override
@@ -633,6 +663,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
             KeyringsCompanion(
               name: Value<String>(trimmed),
               colorValue: Value<int?>(keyring.colorValue),
+              sortOrder: Value<int>(keyring.sortOrder),
               updatedAtMs: Value<int>(now),
             ),
           );
@@ -880,6 +911,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
                 id: Value<int>(keyring.id!),
                 name: Value<String>(keyring.name),
                 colorValue: Value<int?>(keyring.colorValue),
+                sortOrder: Value<int>(keyring.sortOrder),
                 createdAtMs: Value<int>(keyring.createdAtMs),
                 updatedAtMs: Value<int>(keyring.updatedAtMs),
               ),
@@ -991,6 +1023,7 @@ class SqliteKeyProfileRepository implements KeyProfileRepository {
       id: row.id,
       name: row.name,
       colorValue: row.colorValue,
+      sortOrder: row.sortOrder,
       createdAtMs: row.createdAtMs,
       updatedAtMs: row.updatedAtMs,
     );

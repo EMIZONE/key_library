@@ -79,7 +79,7 @@ samples/                 (gitignored) fotos reales para evaluación; se esperan 
 
 Dependencias de UI: usar `package:material_ui/material_ui.dart` (1.14.0) y `package:cupertino_ui/cupertino_ui.dart` (1.1.8). **No** importar `package:flutter/material.dart` ni `cupertino.dart` (en migración por deprecación; el analyzer falla). Restricciones: Dart `>=3.12.0 <4.0.0`, Flutter `>=3.47.0`.
 
-Base de datos: SQLite schema v8 (`lib/data/sqlite/`), tablas `app_settings`, `key_profiles`, `key_reference_photos`, `key_reference_originals`, `key_reference_samples`, `profile_embeddings`, `keyrings`, `keyring_members`, `scan_history`. `key_reference_originals` guarda el JPEG original de referencia de alta calidad (lado máximo 1920, q88, 4:4:4, EXIF orientado/eliminado, región de captura y dimensiones) ligado a perfil + `sample_index` (no al pipeline) para re-escanear automáticamente al cambiar de versión del escáner. Si cambias tablas genera con `dart run build_runner build --delete-conflicting-outputs` y añade migración + sube `schemaVersion`.
+Base de datos: SQLite schema v9 (`lib/data/sqlite/`), tablas `app_settings`, `key_profiles`, `key_reference_photos`, `key_reference_originals`, `key_reference_samples`, `profile_embeddings`, `keyrings`, `keyring_members`, `scan_history`. `keyrings.sort_order` persiste el orden de los llaveros (reordenables arrastrando). `key_reference_originals` guarda el JPEG original de referencia de alta calidad (lado máximo 1920, q88, 4:4:4, EXIF orientado/eliminado, región de captura y dimensiones) ligado a perfil + `sample_index` (no al pipeline) para re-escanear automáticamente al cambiar de versión del escáner. Si cambias tablas genera con `dart run build_runner build --delete-conflicting-outputs` y añade migración + sube `schemaVersion`.
 
 ## Pipelines de reconocimiento
 
@@ -131,7 +131,7 @@ Todo el detalle de logs, base de datos, `.klbak` e imágenes de diagnóstico est
 - **Inscripción:** 2–5 referencias por llave (recomendado 3). Fotos muy similares se aceptan con aviso no bloqueante; existe `Keep shot` para forzar. Si una captura/guardado posterior falla, **conservar** las capturas ya aceptadas.
 - **Resultados:** mostrar porcentajes como “Similitud” (no probabilidad) con etiquetas “Mejor coincidencia” / “Coincidencias posibles” / “Sugerencias ordenadas”. Cámara en pausa mientras se muestran resultados. **Auto-captura activada por defecto** (preferencia `auto_capture_enabled` persistida en `app_settings`, disponible al identificar y al inscribir; el usuario puede desactivarla con el botón Auto). **Zoom 2× por defecto** al iniciar la cámara (con clamp al rango del dispositivo y fallback a 1×). El botón «+» del catálogo mantiene siempre la forma «+». La gráfica de perfil dibuja el contorno completo sin suavizado ni aplanado polinómico y con proporciones coherentes; se puede guardar como PNG 2× (1600×600) y el backup incluye PNG de las gráficas. Reducción de calor: hoja 384×384, 384 puntos/borde.
 - **Perfil de llave:** biblioteca de referencias y pestañas Foto / Perfil de dientes / Detección (y visor).
-- **Catálogo:** llaveros muchos-a-muchos, secciones colapsables, renombrar/color/eliminar, búsqueda, menú rápido, hoja “+” con Llave/Llavero, iconos con color. El catálogo entra deslizándose desde la derecha y sale por la derecha al salir de Identificar.
+- **Catálogo:** llaveros muchos-a-muchos, **por defecto cerrados** y se abren/cierran tocando la barra del llavero (sin flechita a la derecha; «Sin llavero» empieza abierto), renombrar/color/eliminar, búsqueda (auto-expande secciones que coinciden), menú rápido, hoja “+” con Llave/Llavero, iconos con color. **Mantener pulsado y arrastrar:** una llave se arrastra a otro llavero o a «Sin llavero» (de un llavero a otro pregunta **Copiar** o **Mover**; copiar la deja en ambos, mover la quita del llavero de origen); un llavero se arrastra sobre otro llavero para reordenarlo (`sort_order` persistido) o sobre «Sin llavero» para mandarlo al final; auto-scroll cerca de los bordes. El catálogo entra deslizándose desde la derecha y sale por la derecha al salir de Identificar.
 - **Ajustes:** PIN opcional de 6 dígitos + biometría solo al abrir la app; tema claro/oscuro/auto; idioma español/inglés/auto (por defecto español); exportar/importar `.klbak`; borrar todo el catálogo exige escribir `BORRAR`, conserva ajustes/PIN y permite deshacer; hápticos y accesibilidad.
 - **Robustez:** los diagnósticos nunca deben bloquear el arranque, la captura ni el matching (todo va dentro de `try/catch` best-effort).
 
@@ -237,7 +237,9 @@ Para inspeccionarlo: descomprimir gzip + `ConvertFrom-Json` en PowerShell, o un 
 
 ### 4. Base SQLite y helper para consultarla
 
-Tablas relevantes (schema v8; los vectores son float32 little-endian, no asumir que estén normalizados):
+Tablas relevantes (schema v9; los vectores son float32 little-endian, no asumir que estén normalizados):
+
+- `keyrings`: `sort_order` define el orden en el catálogo; `reorderKeyrings` lo actualiza en transacción.
 
 - `key_reference_originals`: originales de alta calidad ligados a perfil + `sample_index` (no al pipeline), con `capture_region` JSON.
 - `key_reference_photos`: miniaturas y diagnósticos del pipeline activo.

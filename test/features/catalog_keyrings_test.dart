@@ -150,18 +150,34 @@ void main() {
       expect(find.text('Casa'), findsOneWidget);
       expect(find.text('Trabajo'), findsOneWidget);
       expect(find.text('Sin llavero'), findsOneWidget);
-      // The home key belongs to both keyrings, so it appears twice.
-      expect(find.text('CASA'), findsNWidgets(2));
-      expect(find.text('COCHE'), findsOneWidget);
+      // Keyrings start collapsed; the unassigned section starts expanded.
+      expect(find.text('CASA'), findsNothing);
+      expect(find.text('COCHE'), findsNothing);
       expect(find.text('SUELTA'), findsOneWidget);
       expect(find.text('2 llaves'), findsOneWidget);
       expect(find.text('1 llave'), findsNWidgets(2));
+      expect(find.byIcon(Icons.expand_more), findsNothing);
 
       await tester.tap(
         find.byKey(ValueKey<String>('keyring-section-${casa.id}-header')),
       );
       await tester.pumpAndSettle();
-      // CASA remains visible only under Trabajo after collapsing Casa.
+      // Expanding Casa reveals its keys; Trabajo is still collapsed.
+      expect(find.text('CASA'), findsOneWidget);
+      expect(find.text('COCHE'), findsOneWidget);
+      expect(find.text('SUELTA'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(ValueKey<String>('keyring-section-${trabajo.id}-header')),
+      );
+      await tester.pumpAndSettle();
+      // The home key belongs to both keyrings, so it now appears twice.
+      expect(find.text('CASA'), findsNWidgets(2));
+
+      await tester.tap(
+        find.byKey(ValueKey<String>('keyring-section-${casa.id}-header')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('CASA'), findsOneWidget);
       expect(find.text('COCHE'), findsNothing);
       expect(find.text('SUELTA'), findsOneWidget);
@@ -303,6 +319,118 @@ void main() {
     expect(repository.profileKeyrings[home.id], <int>{casa.id!});
     expect(find.text('Casa'), findsOneWidget);
   });
+
+  testWidgets(
+    'long press drag moves a key between keyrings asking copy or move',
+    (tester) async {
+      final repository = FakeKeyProfileRepository();
+      final home = await _saveKey(repository, 'CASA');
+      final car = await _saveKey(repository, 'COCHE');
+      final casa = await repository.createKeyring(name: 'Casa');
+      final trabajo = await repository.createKeyring(name: 'Trabajo');
+      await repository.setProfileKeyrings(home.id!, <int>{casa.id!});
+      await repository.setProfileKeyrings(car.id!, <int>{trabajo.id!});
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CatalogScreen(dependencies: _dependencies(repository)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final trabajoHeader = find.byKey(
+        ValueKey<String>('keyring-section-${trabajo.id}-header'),
+      );
+      final casaHeader = find.byKey(
+        ValueKey<String>('keyring-section-${casa.id}-header'),
+      );
+      await tester.tap(casaHeader);
+      await tester.pumpAndSettle();
+      await tester.tap(trabajoHeader);
+      await tester.pumpAndSettle();
+
+      Future<void> dragKeyTo(Finder key, Finder target) async {
+        final gesture = await tester.startGesture(tester.getCenter(key));
+        await tester.pump(const Duration(milliseconds: 700));
+        await gesture.moveTo(tester.getCenter(target));
+        await tester.pump(const Duration(milliseconds: 120));
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      final homeTile = find.byKey(ValueKey<String>('catalog-key-${home.id}'));
+      await dragKeyTo(homeTile, trabajoHeader);
+      expect(
+        find.byKey(const ValueKey<String>('key-transfer-dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('key-transfer-copy')));
+      await tester.pumpAndSettle();
+      expect(repository.profileKeyrings[home.id], <int>{casa.id!, trabajo.id!});
+      expect(find.text('CASA'), findsNWidgets(2));
+
+      final homeInCasa = find
+          .byKey(ValueKey<String>('catalog-key-${home.id}'))
+          .first;
+      await dragKeyTo(homeInCasa, trabajoHeader);
+      expect(
+        find.byKey(const ValueKey<String>('key-transfer-dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('key-transfer-move')));
+      await tester.pumpAndSettle();
+      expect(repository.profileKeyrings[home.id], <int>{trabajo.id!});
+      expect(casaHeader, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'long press drag adds an unassigned key to a keyring and reorders keyrings',
+    (tester) async {
+      final repository = FakeKeyProfileRepository();
+      final loose = await _saveKey(repository, 'SUELTA');
+      final casa = await repository.createKeyring(name: 'Casa');
+      final trabajo = await repository.createKeyring(name: 'Trabajo');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CatalogScreen(dependencies: _dependencies(repository)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> drag(Finder source, Finder target) async {
+        final gesture = await tester.startGesture(tester.getCenter(source));
+        await tester.pump(const Duration(milliseconds: 700));
+        await gesture.moveTo(tester.getCenter(target));
+        await tester.pump(const Duration(milliseconds: 120));
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      final looseTile = find.byKey(ValueKey<String>('catalog-key-${loose.id}'));
+      final casaHeader = find.byKey(
+        ValueKey<String>('keyring-section-${casa.id}-header'),
+      );
+      await drag(looseTile, casaHeader);
+      expect(
+        find.byKey(const ValueKey<String>('key-transfer-dialog')),
+        findsNothing,
+      );
+      expect(repository.profileKeyrings[loose.id], <int>{casa.id!});
+      // The keyring stays collapsed until its header is tapped.
+      expect(find.text('SUELTA'), findsNothing);
+      await tester.tap(casaHeader);
+      await tester.pumpAndSettle();
+      expect(find.text('SUELTA'), findsOneWidget);
+
+      final trabajoHeader = find.byKey(
+        ValueKey<String>('keyring-section-${trabajo.id}-header'),
+      );
+      await drag(trabajoHeader, casaHeader);
+      final ordered = await repository.listKeyrings();
+      expect(ordered.map((k) => k.name).toList(), <String>['Trabajo', 'Casa']);
+      expect(ordered.first.id, trabajo.id);
+    },
+  );
 
   testWidgets('deleting a key can be undone before the timer deletes it', (
     tester,

@@ -88,6 +88,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey<String>('keyring-section-${casa.id}-header')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey<String>('keyring-section-${trabajo.id}-header')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('CASA'), findsNWidgets(2));
 
       // Regression guard: the same profile appears in two sections, so hero

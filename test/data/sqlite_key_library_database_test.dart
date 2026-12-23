@@ -26,7 +26,7 @@ void main() {
       await db.close();
     });
 
-    test('creates the v8 schema with foreign keys enabled', () async {
+    test('creates the v9 schema with foreign keys enabled', () async {
       final foreignKeys = await db
           .customSelect('PRAGMA foreign_keys')
           .getSingle();
@@ -35,7 +35,7 @@ void main() {
       final userVersion = await db
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(userVersion.data.values.single, 8);
+      expect(userVersion.data.values.single, 9);
 
       final entities = await db
           .customSelect(
@@ -248,7 +248,7 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final file = File(p.join(directory.path, 'newer.sqlite'));
       final legacy = sqlite.sqlite3.open(file.path);
-      legacy.execute('PRAGMA user_version = 9');
+      legacy.execute('PRAGMA user_version = 10');
       legacy.close();
 
       final newer = KeyLibraryDatabase.openFile(file);
@@ -259,7 +259,7 @@ void main() {
           isA<StateError>().having(
             (error) => error.message,
             'message',
-            'Database downgrade 9 -> 8 is not supported.',
+            'Database downgrade 10 -> 9 is not supported.',
           ),
         ),
       );
@@ -352,7 +352,7 @@ void main() {
       final userVersion = await db
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(userVersion.data.values.single, 8);
+      expect(userVersion.data.values.single, 9);
       final foreignKeys = await db
           .customSelect('PRAGMA foreign_keys')
           .getSingle();
@@ -411,7 +411,7 @@ void main() {
             .single['c'],
         1,
       );
-      expect(reopened.userVersion, 8);
+      expect(reopened.userVersion, 9);
     });
   });
 }

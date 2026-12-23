@@ -3010,6 +3010,18 @@ class $KeyringsTable extends Keyrings
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
     'createdAtMs',
   );
@@ -3037,6 +3049,7 @@ class $KeyringsTable extends Keyrings
     id,
     name,
     colorValue,
+    sortOrder,
     createdAtMs,
     updatedAtMs,
   ];
@@ -3067,6 +3080,12 @@ class $KeyringsTable extends Keyrings
       context.handle(
         _colorValueMeta,
         colorValue.isAcceptableOrUnknown(data['color_value']!, _colorValueMeta),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
       );
     }
     if (data.containsKey('created_at_ms')) {
@@ -3112,6 +3131,10 @@ class $KeyringsTable extends Keyrings
         DriftSqlType.int,
         data['${effectivePrefix}color_value'],
       ),
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
       createdAtMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}created_at_ms'],
@@ -3133,12 +3156,14 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
   final int id;
   final String name;
   final int? colorValue;
+  final int sortOrder;
   final int createdAtMs;
   final int updatedAtMs;
   const KeyringRow({
     required this.id,
     required this.name,
     this.colorValue,
+    required this.sortOrder,
     required this.createdAtMs,
     required this.updatedAtMs,
   });
@@ -3150,6 +3175,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
     if (!nullToAbsent || colorValue != null) {
       map['color_value'] = Variable<int>(colorValue);
     }
+    map['sort_order'] = Variable<int>(sortOrder);
     map['created_at_ms'] = Variable<int>(createdAtMs);
     map['updated_at_ms'] = Variable<int>(updatedAtMs);
     return map;
@@ -3162,6 +3188,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
       colorValue: colorValue == null && nullToAbsent
           ? const Value.absent()
           : Value(colorValue),
+      sortOrder: Value(sortOrder),
       createdAtMs: Value(createdAtMs),
       updatedAtMs: Value(updatedAtMs),
     );
@@ -3176,6 +3203,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
       id: serializer.fromJson<int>(json['id']),
       name: serializer.fromJson<String>(json['name']),
       colorValue: serializer.fromJson<int?>(json['colorValue']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
       updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
     );
@@ -3187,6 +3215,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
       'id': serializer.toJson<int>(id),
       'name': serializer.toJson<String>(name),
       'colorValue': serializer.toJson<int?>(colorValue),
+      'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAtMs': serializer.toJson<int>(createdAtMs),
       'updatedAtMs': serializer.toJson<int>(updatedAtMs),
     };
@@ -3196,12 +3225,14 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
     int? id,
     String? name,
     Value<int?> colorValue = const Value.absent(),
+    int? sortOrder,
     int? createdAtMs,
     int? updatedAtMs,
   }) => KeyringRow(
     id: id ?? this.id,
     name: name ?? this.name,
     colorValue: colorValue.present ? colorValue.value : this.colorValue,
+    sortOrder: sortOrder ?? this.sortOrder,
     createdAtMs: createdAtMs ?? this.createdAtMs,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
@@ -3212,6 +3243,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
       colorValue: data.colorValue.present
           ? data.colorValue.value
           : this.colorValue,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       createdAtMs: data.createdAtMs.present
           ? data.createdAtMs.value
           : this.createdAtMs,
@@ -3227,6 +3259,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('colorValue: $colorValue, ')
+          ..write('sortOrder: $sortOrder, ')
           ..write('createdAtMs: $createdAtMs, ')
           ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
@@ -3235,7 +3268,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
 
   @override
   int get hashCode =>
-      Object.hash(id, name, colorValue, createdAtMs, updatedAtMs);
+      Object.hash(id, name, colorValue, sortOrder, createdAtMs, updatedAtMs);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3243,6 +3276,7 @@ class KeyringRow extends DataClass implements Insertable<KeyringRow> {
           other.id == this.id &&
           other.name == this.name &&
           other.colorValue == this.colorValue &&
+          other.sortOrder == this.sortOrder &&
           other.createdAtMs == this.createdAtMs &&
           other.updatedAtMs == this.updatedAtMs);
 }
@@ -3251,12 +3285,14 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
   final Value<int> id;
   final Value<String> name;
   final Value<int?> colorValue;
+  final Value<int> sortOrder;
   final Value<int> createdAtMs;
   final Value<int> updatedAtMs;
   const KeyringsCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.colorValue = const Value.absent(),
+    this.sortOrder = const Value.absent(),
     this.createdAtMs = const Value.absent(),
     this.updatedAtMs = const Value.absent(),
   });
@@ -3264,6 +3300,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
     this.id = const Value.absent(),
     required String name,
     this.colorValue = const Value.absent(),
+    this.sortOrder = const Value.absent(),
     required int createdAtMs,
     required int updatedAtMs,
   }) : name = Value(name),
@@ -3273,6 +3310,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
     Expression<int>? id,
     Expression<String>? name,
     Expression<int>? colorValue,
+    Expression<int>? sortOrder,
     Expression<int>? createdAtMs,
     Expression<int>? updatedAtMs,
   }) {
@@ -3280,6 +3318,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (colorValue != null) 'color_value': colorValue,
+      if (sortOrder != null) 'sort_order': sortOrder,
       if (createdAtMs != null) 'created_at_ms': createdAtMs,
       if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
     });
@@ -3289,6 +3328,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
     Value<int>? id,
     Value<String>? name,
     Value<int?>? colorValue,
+    Value<int>? sortOrder,
     Value<int>? createdAtMs,
     Value<int>? updatedAtMs,
   }) {
@@ -3296,6 +3336,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
       id: id ?? this.id,
       name: name ?? this.name,
       colorValue: colorValue ?? this.colorValue,
+      sortOrder: sortOrder ?? this.sortOrder,
       createdAtMs: createdAtMs ?? this.createdAtMs,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     );
@@ -3313,6 +3354,9 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
     if (colorValue.present) {
       map['color_value'] = Variable<int>(colorValue.value);
     }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
     if (createdAtMs.present) {
       map['created_at_ms'] = Variable<int>(createdAtMs.value);
     }
@@ -3328,6 +3372,7 @@ class KeyringsCompanion extends UpdateCompanion<KeyringRow> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('colorValue: $colorValue, ')
+          ..write('sortOrder: $sortOrder, ')
           ..write('createdAtMs: $createdAtMs, ')
           ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
@@ -6703,6 +6748,7 @@ typedef $$KeyringsTableCreateCompanionBuilder =
       Value<int> id,
       required String name,
       Value<int?> colorValue,
+      Value<int> sortOrder,
       required int createdAtMs,
       required int updatedAtMs,
     });
@@ -6711,6 +6757,7 @@ typedef $$KeyringsTableUpdateCompanionBuilder =
       Value<int> id,
       Value<String> name,
       Value<int?> colorValue,
+      Value<int> sortOrder,
       Value<int> createdAtMs,
       Value<int> updatedAtMs,
     });
@@ -6760,6 +6807,11 @@ class $$KeyringsTableFilterComposer
 
   ColumnFilters<int> get colorValue => $composableBuilder(
     column: $table.colorValue,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6823,6 +6875,11 @@ class $$KeyringsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createdAtMs => $composableBuilder(
     column: $table.createdAtMs,
     builder: (column) => ColumnOrderings(column),
@@ -6853,6 +6910,9 @@ class $$KeyringsTableAnnotationComposer
     column: $table.colorValue,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
 
   GeneratedColumn<int> get createdAtMs => $composableBuilder(
     column: $table.createdAtMs,
@@ -6921,12 +6981,14 @@ class $$KeyringsTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<int?> colorValue = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
                 Value<int> createdAtMs = const Value.absent(),
                 Value<int> updatedAtMs = const Value.absent(),
               }) => KeyringsCompanion(
                 id: id,
                 name: name,
                 colorValue: colorValue,
+                sortOrder: sortOrder,
                 createdAtMs: createdAtMs,
                 updatedAtMs: updatedAtMs,
               ),
@@ -6935,12 +6997,14 @@ class $$KeyringsTableTableManager
                 Value<int> id = const Value.absent(),
                 required String name,
                 Value<int?> colorValue = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
                 required int createdAtMs,
                 required int updatedAtMs,
               }) => KeyringsCompanion.insert(
                 id: id,
                 name: name,
                 colorValue: colorValue,
+                sortOrder: sortOrder,
                 createdAtMs: createdAtMs,
                 updatedAtMs: updatedAtMs,
               ),

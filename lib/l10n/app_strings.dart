@@ -578,6 +578,17 @@ const Map<String, String> _en = <String, String>{
       'Align scan with saved reference',
   'Contorno completo sin suavizar · Proporciones reales · Solo geometría, no es una foto':
       'Full unsmoothed contour · True proportions · Geometry only, not a photo',
+  'Mover llave de «{from}» a «{to}»': 'Move key from “{from}” to “{to}”',
+  '¿Quieres copiar la llave a «{to}» o moverla? Al moverla dejará de estar en «{from}».':
+      'Do you want to copy the key to “{to}” or move it? Moving removes it from “{from}”.',
+  'Copiar': 'Copy',
+  'Mover': 'Move',
+  'Llave copiada a «{name}».': 'Key copied to “{name}”.',
+  'Llave movida a «{name}».': 'Key moved to “{name}”.',
+  'Llave añadida a «{name}».': 'Key added to “{name}”.',
+  'Llave quitada de «{name}».': 'Key removed from “{name}”.',
+  'No se pudo mover la llave.': 'Could not move the key.',
+  'No se pudo reordenar los llaveros.': 'Could not reorder keyrings.',
   'Guardar imagen': 'Save image',
   'Guardar imagen de la gráfica': 'Save chart image',
   'No se pudo guardar la imagen.': 'Could not save the image.',

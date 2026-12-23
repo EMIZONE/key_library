@@ -20,6 +20,25 @@ import 'enroll_screen.dart';
 import 'key_organization.dart';
 import 'profile_detail_screen.dart';
 
+sealed class _CatalogDragPayload {
+  const _CatalogDragPayload();
+}
+
+class _KeyDragPayload extends _CatalogDragPayload {
+  const _KeyDragPayload(this.profile, this.sourceKeyringId);
+
+  final KeyProfile profile;
+  final int? sourceKeyringId;
+}
+
+class _KeyringDragPayload extends _CatalogDragPayload {
+  const _KeyringDragPayload(this.keyring);
+
+  final Keyring keyring;
+}
+
+enum _KeyTransferChoice { copy, move }
+
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key, required this.dependencies});
 
@@ -32,9 +51,15 @@ class CatalogScreen extends StatefulWidget {
 class _CatalogScreenState extends State<CatalogScreen> {
   late final CatalogController _controller;
   final TextEditingController _searchController = TextEditingController();
-  final Set<int> _collapsed = <int>{};
+  final ScrollController _scrollController = ScrollController();
+  // Keyrings start collapsed; tapping a keyring header expands or collapses
+  // it for this session. "Sin llavero" starts expanded.
+  final Set<int> _expandedKeyrings = <int>{};
+  bool _unassignedExpanded = true;
+  Timer? _dragScrollTimer;
+  Offset? _dragGlobalPosition;
+  double _dragViewportHeight = 600;
   final ValueNotifier<String> _query = ValueNotifier<String>('');
-  static const int _unassignedSectionKey = -1;
   static const Duration _undoDeleteWindow = Duration(seconds: 5);
   final Set<int> _hiddenProfileIds = <int>{};
   final Set<int> _hiddenKeyringIds = <int>{};
@@ -74,6 +99,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (pending != null) {
       unawaited(pending());
     }
+    _dragScrollTimer?.cancel();
+    _scrollController.dispose();
     _searchController.dispose();
     _query.dispose();
     _controller.dispose();
@@ -364,6 +391,206 @@ class _CatalogScreenState extends State<CatalogScreen> {
         setState(() => _hiddenKeyringIds.remove(id));
       },
     );
+  }
+
+  void _startDrag() {
+    _dragViewportHeight = MediaQuery.sizeOf(context).height;
+    _dragGlobalPosition = null;
+    _dragScrollTimer?.cancel();
+    _dragScrollTimer = Timer.periodic(
+      const Duration(milliseconds: 50),
+      (_) => _autoScrollDuringDrag(),
+    );
+  }
+
+  void _updateDrag(DragUpdateDetails details) {
+    _dragGlobalPosition = details.globalPosition;
+  }
+
+  void _endDrag() {
+    _dragScrollTimer?.cancel();
+    _dragScrollTimer = null;
+    _dragGlobalPosition = null;
+  }
+
+  void _autoScrollDuringDrag() {
+    final position = _dragGlobalPosition;
+    if (position == null || !_scrollController.hasClients) return;
+    final scroll = _scrollController.position;
+    double delta = 0;
+    if (position.dy < 150) {
+      delta = -18;
+    } else if (position.dy > _dragViewportHeight - 190) {
+      delta = 18;
+    }
+    if (delta == 0) return;
+    final target = (scroll.pixels + delta)
+        .clamp(scroll.minScrollExtent, scroll.maxScrollExtent)
+        .toDouble();
+    if ((target - scroll.pixels).abs() > 0.5) {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  Future<_KeyTransferChoice?> _askKeyTransfer({
+    required Keyring from,
+    required Keyring to,
+  }) {
+    final s = AppStrings.of(context);
+    return showDialog<_KeyTransferChoice>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          key: const ValueKey<String>('key-transfer-dialog'),
+          title: Text(
+            s.tf('Mover llave de «{from}» a «{to}»', <String, Object?>{
+              'from': from.name,
+              'to': to.name,
+            }),
+          ),
+          content: Text(
+            s.tf(
+              '¿Quieres copiar la llave a «{to}» o moverla? Al moverla dejará de estar en «{from}».',
+              <String, Object?>{'from': from.name, 'to': to.name},
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(s.t('Cancelar')),
+            ),
+            OutlinedButton(
+              key: const ValueKey<String>('key-transfer-copy'),
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_KeyTransferChoice.copy),
+              child: Text(s.t('Copiar')),
+            ),
+            FilledButton(
+              key: const ValueKey<String>('key-transfer-move'),
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_KeyTransferChoice.move),
+              child: Text(s.t('Mover')),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _handleKeyDrop(
+    KeyProfile profile,
+    int? sourceRingId,
+    int? targetRingId,
+  ) async {
+    final profileId = profile.id;
+    if (profileId == null || sourceRingId == targetRingId) return;
+    final s = AppStrings.of(context);
+    final current = <int>{...?_controller.keyringsByProfile[profileId]};
+    final from = _keyringById(sourceRingId);
+    final to = _keyringById(targetRingId);
+    if (targetRingId == null) {
+      if (sourceRingId == null || !current.contains(sourceRingId)) return;
+      current.remove(sourceRingId);
+      try {
+        await widget.dependencies.repository.setProfileKeyrings(
+          profileId,
+          current,
+        );
+        unawaited(HapticFeedback.selectionClick());
+        if (from != null) {
+          _showMessage(
+            s.tf('Llave quitada de «{name}».', <String, Object?>{
+              'name': from.name,
+            }),
+          );
+        }
+        await _controller.load();
+      } on Object {
+        _showMessage(s.t('No se pudo mover la llave.'));
+      }
+      return;
+    }
+    if (sourceRingId == null) {
+      if (to == null || current.contains(targetRingId)) return;
+      current.add(targetRingId);
+      try {
+        await widget.dependencies.repository.setProfileKeyrings(
+          profileId,
+          current,
+        );
+        unawaited(HapticFeedback.selectionClick());
+        _showMessage(
+          s.tf('Llave añadida a «{name}».', <String, Object?>{'name': to.name}),
+        );
+        await _controller.load();
+      } on Object {
+        _showMessage(s.t('No se pudo mover la llave.'));
+      }
+      return;
+    }
+    if (from == null || to == null || !current.contains(sourceRingId)) return;
+    final choice = await _askKeyTransfer(from: from, to: to);
+    if (!mounted || choice == null) return;
+    if (choice == _KeyTransferChoice.copy) {
+      current.add(targetRingId);
+    } else {
+      current.remove(sourceRingId);
+      current.add(targetRingId);
+    }
+    try {
+      await widget.dependencies.repository.setProfileKeyrings(
+        profileId,
+        current,
+      );
+      unawaited(HapticFeedback.selectionClick());
+      _showMessage(
+        s.tf(
+          choice == _KeyTransferChoice.copy
+              ? 'Llave copiada a «{name}».'
+              : 'Llave movida a «{name}».',
+          <String, Object?>{'name': to.name},
+        ),
+      );
+      await _controller.load();
+    } on Object {
+      _showMessage(s.t('No se pudo mover la llave.'));
+    }
+  }
+
+  Keyring? _keyringById(int? id) {
+    if (id == null) return null;
+    for (final keyring in _controller.keyrings) {
+      if (keyring.id == id) return keyring;
+    }
+    return null;
+  }
+
+  Future<void> _handleKeyringDrop(Keyring dragged, int? targetRingId) async {
+    final draggedId = dragged.id;
+    if (draggedId == null || draggedId == targetRingId) return;
+    final ordered = <int>[
+      for (final keyring in _controller.keyrings)
+        if (keyring.id != null && keyring.id != draggedId) keyring.id!,
+    ];
+    if (targetRingId == null) {
+      ordered.add(draggedId);
+    } else {
+      final targetIndex = ordered.indexOf(targetRingId);
+      if (targetIndex < 0) {
+        ordered.add(draggedId);
+      } else {
+        ordered.insert(targetIndex, draggedId);
+      }
+    }
+    try {
+      await widget.dependencies.repository.reorderKeyrings(ordered);
+      unawaited(HapticFeedback.selectionClick());
+      await _controller.load();
+    } on Object {
+      _showMessage(
+        AppStrings.of(context).t('No se pudo reordenar los llaveros.'),
+      );
+    }
   }
 
   Future<void> _editKeyLlaveros(KeyProfile profile) async {
@@ -758,22 +985,31 @@ class _CatalogScreenState extends State<CatalogScreen> {
           .toList(growable: false);
       if (query.isNotEmpty && !nameMatches && keys.isEmpty) continue;
       hasAnyMatch = true;
-      final collapsed = _collapsed.contains(id);
+      final collapsed = query.isEmpty ? !_expandedKeyrings.contains(id) : false;
       slivers.add(
         _CatalogSectionSliver(
           sectionKey: 'keyring-section-$id',
+          keyringId: id,
+          sectionKeyring: keyring,
           icon: Icons.folder_outlined,
           colorValue: keyring.colorValue,
           title: keyring.name,
           count: keys.length,
           collapsed: collapsed,
           onToggle: () => setState(() {
-            if (collapsed) {
-              _collapsed.remove(id);
+            if (_expandedKeyrings.contains(id)) {
+              _expandedKeyrings.remove(id);
             } else {
-              _collapsed.add(id);
+              _expandedKeyrings.add(id);
             }
           }),
+          onDragStarted: _startDrag,
+          onDragUpdate: _updateDrag,
+          onDragEnd: _endDrag,
+          onKeyDrop: (KeyProfile profile, int? source, int? target) =>
+              unawaited(_handleKeyDrop(profile, source, target)),
+          onKeyringDrop: (Keyring dropped, int? target) =>
+              unawaited(_handleKeyringDrop(dropped, target)),
           menu: PopupMenuButton<String>(
             key: ValueKey<String>('keyring-menu-$id'),
             tooltip: s.t('Opciones del llavero'),
@@ -850,22 +1086,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
         .toList(growable: false);
     if (unassigned.isNotEmpty) {
       hasAnyMatch = true;
-      final collapsed = _collapsed.contains(_unassignedSectionKey);
+      final collapsed = query.isEmpty ? !_unassignedExpanded : false;
       slivers.add(
         _CatalogSectionSliver(
           sectionKey: 'keyring-section-unassigned',
+          keyringId: null,
+          sectionKeyring: null,
           icon: Icons.key_outlined,
           colorValue: null,
           title: s.t('Sin llavero'),
           count: unassigned.length,
           collapsed: collapsed,
           onToggle: () => setState(() {
-            if (collapsed) {
-              _collapsed.remove(_unassignedSectionKey);
-            } else {
-              _collapsed.add(_unassignedSectionKey);
-            }
+            _unassignedExpanded = !_unassignedExpanded;
           }),
+          onDragStarted: _startDrag,
+          onDragUpdate: _updateDrag,
+          onDragEnd: _endDrag,
+          onKeyDrop: (KeyProfile profile, int? source, int? target) =>
+              unawaited(_handleKeyDrop(profile, source, target)),
+          onKeyringDrop: (Keyring dropped, int? target) =>
+              unawaited(_handleKeyringDrop(dropped, target)),
           keys: unassigned,
           isLeaving: (int profileId) => _leavingProfileIds.contains(profileId),
           onExitCompleted: _finishLeavingKey,
@@ -905,6 +1146,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
     return CustomScrollView(
       key: const ValueKey<String>('catalog-sections'),
+      controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: <Widget>[
         const SliverToBoxAdapter(child: SizedBox(height: 4)),
@@ -937,15 +1179,110 @@ class _CatalogAddFab extends StatelessWidget {
   }
 }
 
+Widget _catalogDragFeedback(
+  BuildContext context, {
+  required IconData icon,
+  required String label,
+  int? colorValue,
+}) {
+  final theme = Theme.of(context);
+  return Material(
+    color: Colors.transparent,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 240),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+          boxShadow: const <BoxShadow>[
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 10,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            KeyIconAvatar(colorValue: colorValue, icon: icon, radius: 15),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _KeyTileDragTarget extends StatelessWidget {
+  const _KeyTileDragTarget({
+    required this.sectionKeyringId,
+    required this.onKeyDrop,
+    required this.child,
+  });
+
+  final int? sectionKeyringId;
+  final void Function(KeyProfile profile, int? source, int? target) onKeyDrop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DragTarget<Object>(
+      onWillAcceptWithDetails: (DragTargetDetails<Object> details) {
+        final data = details.data;
+        return data is _KeyDragPayload &&
+            data.sourceKeyringId != sectionKeyringId;
+      },
+      onAcceptWithDetails: (DragTargetDetails<Object> details) {
+        final data = details.data;
+        if (data is _KeyDragPayload) {
+          onKeyDrop(data.profile, data.sourceKeyringId, sectionKeyringId);
+        }
+      },
+      builder:
+          (
+            BuildContext context,
+            List<Object?> candidate,
+            List<dynamic> rejected,
+          ) {
+            return ColoredBox(
+              color: candidate.isNotEmpty
+                  ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                  : Colors.transparent,
+              child: child,
+            );
+          },
+    );
+  }
+}
+
 class _CatalogSectionSliver extends StatelessWidget {
   const _CatalogSectionSliver({
     required this.sectionKey,
+    required this.keyringId,
+    required this.sectionKeyring,
     required this.icon,
     required this.colorValue,
     required this.title,
     required this.count,
     required this.collapsed,
     required this.onToggle,
+    required this.onDragStarted,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onKeyDrop,
+    required this.onKeyringDrop,
     required this.keys,
     required this.isLeaving,
     required this.onExitCompleted,
@@ -956,12 +1293,19 @@ class _CatalogSectionSliver extends StatelessWidget {
   });
 
   final String sectionKey;
+  final int? keyringId;
+  final Keyring? sectionKeyring;
   final IconData icon;
   final int? colorValue;
   final String title;
   final int count;
   final bool collapsed;
   final VoidCallback onToggle;
+  final VoidCallback onDragStarted;
+  final ValueChanged<DragUpdateDetails> onDragUpdate;
+  final VoidCallback onDragEnd;
+  final void Function(KeyProfile profile, int? source, int? target) onKeyDrop;
+  final void Function(Keyring keyring, int? target) onKeyringDrop;
   final List<KeyProfile> keys;
   final bool Function(int profileId) isLeaving;
   final ValueChanged<int> onExitCompleted;
@@ -985,7 +1329,7 @@ class _CatalogSectionSliver extends StatelessWidget {
           : const BorderRadius.vertical(top: Radius.circular(16)),
     );
 
-    final header = Material(
+    Widget headerContent = Material(
       color: headerTint,
       shape: headerShape,
       clipBehavior: Clip.antiAlias,
@@ -1025,23 +1369,89 @@ class _CatalogSectionSliver extends StatelessWidget {
                 ),
               ),
               if (menu != null) menu!,
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: AnimatedRotation(
-                  turns: collapsed ? 0 : 0.5,
-                  duration: motionDuration(context, AppMotion.medium),
-                  curve: AppMotion.standard,
-                  child: Icon(
-                    Icons.expand_more,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
             ],
           ),
         ),
       ),
     );
+
+    bool canAccept(_CatalogDragPayload payload) {
+      if (payload is _KeyDragPayload) {
+        return payload.sourceKeyringId != keyringId;
+      }
+      if (payload is _KeyringDragPayload) {
+        if (sectionKeyring == null) return true;
+        return payload.keyring.id != sectionKeyring!.id;
+      }
+      return false;
+    }
+
+    Widget headerTarget = DragTarget<Object>(
+      onWillAcceptWithDetails: (DragTargetDetails<Object> details) {
+        final data = details.data;
+        return data is _CatalogDragPayload && canAccept(data);
+      },
+      onAcceptWithDetails: (DragTargetDetails<Object> details) {
+        final data = details.data;
+        if (data is _KeyDragPayload) {
+          onKeyDrop(data.profile, data.sourceKeyringId, keyringId);
+        } else if (data is _KeyringDragPayload) {
+          onKeyringDrop(data.keyring, keyringId);
+        }
+      },
+      builder:
+          (
+            BuildContext context,
+            List<Object?> candidate,
+            List<dynamic> rejected,
+          ) {
+            final highlighted = candidate.isNotEmpty;
+            return AnimatedContainer(
+              duration: motionDuration(context, AppMotion.fast),
+              curve: AppMotion.standard,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                color: highlighted
+                    ? Color.alphaBlend(
+                        theme.colorScheme.primary.withValues(alpha: 0.14),
+                        headerTint,
+                      )
+                    : headerTint,
+                border: Border.all(
+                  color: highlighted
+                      ? theme.colorScheme.primary
+                      : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                shape: headerShape,
+                clipBehavior: Clip.antiAlias,
+                child: headerContent,
+              ),
+            );
+          },
+    );
+
+    if (sectionKeyring?.id != null) {
+      headerTarget = LongPressDraggable<_KeyringDragPayload>(
+        data: _KeyringDragPayload(sectionKeyring!),
+        feedback: _catalogDragFeedback(
+          context,
+          icon: Icons.folder_outlined,
+          label: title,
+          colorValue: colorValue,
+        ),
+        childWhenDragging: Opacity(opacity: 0.35, child: headerTarget),
+        onDragStarted: onDragStarted,
+        onDragUpdate: onDragUpdate,
+        onDragEnd: (_) => onDragEnd(),
+        onDraggableCanceled: (_, __) => onDragEnd(),
+        child: headerTarget,
+      );
+    }
+    final header = headerTarget;
 
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
@@ -1083,6 +1493,28 @@ class _CatalogSectionSliver extends StatelessWidget {
                         onOpen: () => unawaited(onOpen(profile, heroTag)),
                         onAction: (String action) =>
                             unawaited(onAction(profile, action)),
+                      );
+                      tile = _KeyTileDragTarget(
+                        sectionKeyringId: keyringId,
+                        onKeyDrop: onKeyDrop,
+                        child: LongPressDraggable<_KeyDragPayload>(
+                          data: _KeyDragPayload(profile, keyringId),
+                          feedback: _catalogDragFeedback(
+                            context,
+                            icon: Icons.key_outlined,
+                            label: profile.keywayCode,
+                            colorValue: profile.colorValue,
+                          ),
+                          childWhenDragging: Opacity(
+                            opacity: 0.35,
+                            child: tile,
+                          ),
+                          onDragStarted: onDragStarted,
+                          onDragUpdate: onDragUpdate,
+                          onDragEnd: (_) => onDragEnd(),
+                          onDraggableCanceled: (_, __) => onDragEnd(),
+                          child: tile,
+                        ),
                       );
                       if (profileId != null && isLeaving(profileId)) {
                         tile = _CollapseOut(

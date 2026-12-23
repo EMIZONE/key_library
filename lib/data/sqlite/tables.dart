@@ -47,6 +47,9 @@ class Keyrings extends Table {
 
   IntColumn get colorValue => integer().nullable().named('color_value')();
 
+  IntColumn get sortOrder =>
+      integer().named('sort_order').withDefault(const Constant(0))();
+
   IntColumn get createdAtMs => integer().named('created_at_ms')();
 
   IntColumn get updatedAtMs => integer().named('updated_at_ms')();

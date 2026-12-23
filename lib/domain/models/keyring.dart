@@ -7,6 +7,7 @@ class Keyring {
     this.id,
     required this.name,
     this.colorValue,
+    this.sortOrder = 0,
     required this.createdAtMs,
     required this.updatedAtMs,
   });
@@ -16,6 +17,9 @@ class Keyring {
 
   /// Optional ARGB colour chosen by the user for this keyring's icon.
   final int? colorValue;
+
+  /// Position among keyrings in the catalog; lower values come first.
+  final int sortOrder;
   final int createdAtMs;
   final int updatedAtMs;
 
@@ -24,6 +28,7 @@ class Keyring {
     String? name,
     int? colorValue,
     bool clearColor = false,
+    int? sortOrder,
     int? createdAtMs,
     int? updatedAtMs,
   }) {
@@ -31,6 +36,7 @@ class Keyring {
       id: id ?? this.id,
       name: name ?? this.name,
       colorValue: clearColor ? null : (colorValue ?? this.colorValue),
+      sortOrder: sortOrder ?? this.sortOrder,
       createdAtMs: createdAtMs ?? this.createdAtMs,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     );
@@ -42,13 +48,14 @@ class Keyring {
         other.id == id &&
         other.name == name &&
         other.colorValue == colorValue &&
+        other.sortOrder == sortOrder &&
         other.createdAtMs == createdAtMs &&
         other.updatedAtMs == updatedAtMs;
   }
 
   @override
   int get hashCode =>
-      Object.hash(id, name, colorValue, createdAtMs, updatedAtMs);
+      Object.hash(id, name, colorValue, sortOrder, createdAtMs, updatedAtMs);
 
   @override
   String toString() => 'Keyring(id: $id, name: $name)';

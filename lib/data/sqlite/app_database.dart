@@ -48,7 +48,7 @@ class KeyLibraryDatabase extends _$KeyLibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -86,6 +86,9 @@ class KeyLibraryDatabase extends _$KeyLibraryDatabase {
       }
       if (from < 7) {
         await m.addColumn(keyProfiles, keyProfiles.keyType);
+      }
+      if (from < 9 && from >= 5) {
+        await m.addColumn(keyrings, keyrings.sortOrder);
       }
       if (from < 8) {
         await m.createTable(keyReferenceOriginals);

@@ -297,6 +297,8 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
   Future<List<Keyring>> listKeyrings() async {
     final list = keyrings.values.toList()
       ..sort((a, b) {
+        final byOrder = a.sortOrder.compareTo(b.sortOrder);
+        if (byOrder != 0) return byOrder;
         final byCreated = a.createdAtMs.compareTo(b.createdAtMs);
         if (byCreated != 0) return byCreated;
         return (a.id ?? 0).compareTo(b.id ?? 0);
@@ -311,10 +313,15 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       throw ArgumentError.value(name, 'name', 'Must not be empty.');
     }
     final id = _nextKeyringId++;
+    var nextOrder = 0;
+    for (final existing in keyrings.values) {
+      if (existing.sortOrder >= nextOrder) nextOrder = existing.sortOrder + 1;
+    }
     final keyring = Keyring(
       id: id,
       name: trimmed,
       colorValue: colorValue,
+      sortOrder: nextOrder,
       createdAtMs: nowMs,
       updatedAtMs: nowMs++,
     );
@@ -337,6 +344,7 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
       id: id,
       name: trimmed,
       colorValue: keyring.colorValue,
+      sortOrder: keyring.sortOrder,
       createdAtMs: existing.createdAtMs,
       updatedAtMs: nowMs++,
     );
@@ -350,6 +358,19 @@ class FakeKeyProfileRepository implements KeyProfileRepository {
     profileKeyrings.remove(id);
     for (final members in profileKeyrings.values) {
       members.remove(id);
+    }
+  }
+
+  @override
+  Future<void> reorderKeyrings(List<int> orderedIds) async {
+    var order = 0;
+    final remaining = keyrings.keys.toSet();
+    for (final id in orderedIds) {
+      if (!remaining.remove(id)) continue;
+      keyrings[id] = keyrings[id]!.copyWith(sortOrder: order++);
+    }
+    for (final id in remaining.toList()..sort()) {
+      keyrings[id] = keyrings[id]!.copyWith(sortOrder: order++);
     }
   }
 
