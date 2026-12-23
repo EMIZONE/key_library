@@ -136,10 +136,11 @@ void main() {
     ];
     final flat = flattenTeethOverlayBaseline(samples);
     expect(flat, hasLength(samples.length));
-    // The smooth quadratic drift is removed from the spine edge...
-    expect(flat[0]!.queryBottom.abs(), lessThan(0.002));
+    // The smooth drift is removed on the blade body (so the spine is flat)
+    // while the ends keep their real shape (tip/shoulder fade-out).
     expect(flat[100]!.queryBottom.abs(), lessThan(0.002));
-    expect(flat[199]!.queryBottom.abs(), lessThan(0.002));
+    expect(flat[0]!.queryBottom, closeTo(samples[0]!.queryBottom, 1e-6));
+    expect(flat[199]!.queryBottom, closeTo(samples[199]!.queryBottom, 1e-6));
     // ...while the tooth deviation keeps its depth relative to the baseline.
     final tooth = flat[70]!.queryTop - flat[50]!.queryTop;
     expect(tooth, greaterThan(0.03));
@@ -160,10 +161,11 @@ void main() {
     ];
     final flat = flattenTeethOverlayBaseline(samples);
     expect(flat, hasLength(samples.length));
-    // The smooth quadratic drift is removed from the spine edge...
-    expect(flat[0]!.queryBottom.abs(), lessThan(0.002));
+    // The smooth drift is removed on the blade body (so the spine is flat)
+    // while the ends keep their real shape (tip/shoulder fade-out).
     expect(flat[100]!.queryBottom.abs(), lessThan(0.002));
-    expect(flat[199]!.queryBottom.abs(), lessThan(0.002));
+    expect(flat[0]!.queryBottom, closeTo(samples[0]!.queryBottom, 1e-6));
+    expect(flat[199]!.queryBottom, closeTo(samples[199]!.queryBottom, 1e-6));
     // ...while the tooth deviation keeps its depth relative to the baseline.
     final tooth = flat[70]!.queryTop - flat[50]!.queryTop;
     expect(tooth, greaterThan(0.03));
