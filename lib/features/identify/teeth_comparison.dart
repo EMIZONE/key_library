@@ -230,15 +230,33 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
     return result;
   }
 
+  // Fade the baseline correction out towards both ends (tip and shoulder) so
+  // their real silhouette (the converging tip in particular) is preserved.
+  double endWeight(int i) {
+    final f = span <= 0 ? 0.5 : (i - first) / span;
+    const fade = 0.14;
+    if (f <= 0 || f >= 1) return 0;
+    if (f < fade) {
+      final t = f / fade;
+      return t * t * (3 - 2 * t);
+    }
+    if (f > 1 - fade) {
+      final t = (1 - f) / fade;
+      return t * t * (3 - 2 * t);
+    }
+    return 1.0;
+  }
+
   final output = List<TeethOverlaySample?>.filled(samples.length, null);
   for (final i in valid) {
     final s = samples[i]!;
+    final w = endWeight(i);
     output[i] = TeethOverlaySample(
       column: s.column,
-      queryTop: s.queryTop - evalFit(qTopFit, i),
-      queryBottom: s.queryBottom - evalFit(qBottomFit, i),
-      referenceTop: s.referenceTop - evalFit(rTopFit, i),
-      referenceBottom: s.referenceBottom - evalFit(rBottomFit, i),
+      queryTop: s.queryTop - w * evalFit(qTopFit, i),
+      queryBottom: s.queryBottom - w * evalFit(qBottomFit, i),
+      referenceTop: s.referenceTop - w * evalFit(rTopFit, i),
+      referenceBottom: s.referenceBottom - w * evalFit(rBottomFit, i),
     );
   }
   return output;
@@ -366,7 +384,7 @@ class _TeethComparisonPainter extends CustomPainter {
     // curve in this chart; physical blade thickness is not stored.
     final bodyHalf = plotHeight * 0.22;
     final depthAmplitude = plotHeight * 0.075;
-    final maxRepresented = depthUnit * 1.5;
+    final maxRepresented = depthUnit * 4.0;
 
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
@@ -601,7 +619,7 @@ class _TeethProfilePainter extends CustomPainter {
     }
     final bodyHalf = plotHeight * 0.22;
     final depthAmplitude = plotHeight * 0.075;
-    final maxRepresented = depthUnit * 1.5;
+    final maxRepresented = depthUnit * 4.0;
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
     double clampDepth(double depth) =>
