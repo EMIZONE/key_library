@@ -43,6 +43,10 @@ class RawPreviewFrame {
 abstract interface class CameraControls {
   Future<void> focusAt(double normalizedX, double normalizedY);
 
+  /// Re-arms continuous auto focus at the centre of the frame (used
+  /// periodically and when the preview looks blurred).
+  Future<void> refocus();
+
   Future<void> setZoom(double zoom);
 
   Future<void> setTorchEnabled(bool enabled);

@@ -17,8 +17,15 @@ class _ControlsCamera extends FakeCameraCapture implements CameraControls {
   @override
   double get maximumZoom => 5.0;
 
+  int refocusCalls = 0;
+
   @override
   Future<void> focusAt(double normalizedX, double normalizedY) async {}
+
+  @override
+  Future<void> refocus() async {
+    refocusCalls++;
+  }
 
   @override
   Future<void> setZoom(double zoom) async {
@@ -51,6 +58,8 @@ void main() {
       await controller.start();
       expect(camera.lastZoom, closeTo(2.0, 1e-6));
       expect(controller.zoom, closeTo(2.0, 1e-6));
+      await controller.refocus();
+      expect(camera.refocusCalls, 1);
     },
   );
 

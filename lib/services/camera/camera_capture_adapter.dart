@@ -79,6 +79,7 @@ class CameraCaptureAdapter
           imageFormatGroup: imageFormat,
         );
         await created.initialize();
+        await _configureAutoFocus(created);
         try {
           _minZoom = await created.getMinZoomLevel();
           _maxZoom = await created.getMaxZoomLevel();
@@ -120,6 +121,15 @@ class CameraCaptureAdapter
     });
   }
 
+  Future<void> _configureAutoFocus(CameraController controller) async {
+    try {
+      await controller.setFocusMode(FocusMode.auto);
+    } on Object {}
+    try {
+      await controller.setExposureMode(ExposureMode.auto);
+    } on Object {}
+  }
+
   CameraPermissionStatus _mapCameraError(CameraException error) {
     switch (error.code) {
       case 'CameraAccessDenied':
@@ -137,6 +147,7 @@ class CameraCaptureAdapter
     return _serialize(() async {
       final controller = _controller;
       if (controller == null || !controller.value.isInitialized) return;
+      await _configureAutoFocus(controller);
       await _startStreamingOn(controller);
     });
   }
@@ -232,11 +243,13 @@ class CameraCaptureAdapter
             capturedFile = capturedFile;
           }
         }
-        if (wasStreaming &&
-            identical(_controller, controller) &&
+        if (identical(_controller, controller) &&
             !_permanentlyDisposed &&
             controller.value.isInitialized) {
-          await _startStreamingOn(controller);
+          // Re-arm continuous AF after the still capture so the preview does
+          // not stay locked on the previous focus distance.
+          await _configureAutoFocus(controller);
+          if (wasStreaming) await _startStreamingOn(controller);
         }
       }
     });
@@ -303,10 +316,28 @@ class CameraCaptureAdapter
         normalizedY.clamp(0.0, 1.0),
       );
       try {
+        await controller.setFocusMode(FocusMode.auto);
         await controller.setFocusPoint(point);
         await controller.setExposurePoint(point);
+        await controller.setFocusMode(FocusMode.auto);
       } on Object {
         // Some devices or camera modes do not expose tap-to-focus.
+      }
+    });
+  }
+
+  @override
+  Future<void> refocus() {
+    return _serialize(() async {
+      final controller = _controller;
+      if (controller == null || !controller.value.isInitialized) return;
+      try {
+        await controller.setFocusMode(FocusMode.auto);
+        await controller.setFocusPoint(const Offset(0.5, 0.5));
+        await controller.setExposurePoint(const Offset(0.5, 0.5));
+        await controller.setFocusMode(FocusMode.auto);
+      } on Object {
+        // Auto focus is best-effort; some lenses are fixed-focus.
       }
     });
   }

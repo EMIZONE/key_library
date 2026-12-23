@@ -29,10 +29,18 @@ class PreviewQualityAnalyzer {
   int _previousWidth = 0;
   int _previousHeight = 0;
 
+  /// Last measured edge sharpness (higher is sharper).
+  double lastEdgeScore = 0;
+
+  /// Last measured luma contrast range across the preview.
+  double lastContrastRange = 0;
+
   void reset() {
     _previousLuma = null;
     _previousWidth = 0;
     _previousHeight = 0;
+    lastEdgeScore = 0;
+    lastContrastRange = 0;
   }
 
   CaptureQuality analyze(RawPreviewFrame frame) {
@@ -57,6 +65,8 @@ class PreviewQualityAnalyzer {
     final brightFraction = brightCount / luma.length;
     final contrastRange = (maxLuma - minLuma).toDouble();
     final edgeScore = _edgeScore(luma, width, height);
+    lastEdgeScore = edgeScore;
+    lastContrastRange = contrastRange;
     var motion = 0.0;
     final previous = _previousLuma;
     if (previous != null &&

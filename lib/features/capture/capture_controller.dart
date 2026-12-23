@@ -57,6 +57,8 @@ class CaptureController extends ChangeNotifier {
     this.analysisFrameInterval = 6,
     this.autoCooldown = const Duration(milliseconds: 4500),
     this.minimumAnalysisInterval = const Duration(milliseconds: 300),
+    this.autoRefocusInterval = const Duration(seconds: 8),
+    this.autoRefocusBlurCooldown = const Duration(milliseconds: 2500),
     this.defaultZoom = 2.0,
     bool autoCaptureEnabled = true,
     bool captureAllowed = true,
@@ -78,6 +80,12 @@ class CaptureController extends ChangeNotifier {
   final int analysisFrameInterval;
   final Duration autoCooldown;
   final Duration minimumAnalysisInterval;
+
+  /// How often continuous auto focus is re-armed while the preview is open.
+  final Duration autoRefocusInterval;
+
+  /// Minimum delay between blur-triggered re-focus attempts.
+  final Duration autoRefocusBlurCooldown;
   final double defaultZoom;
 
   final PreviewQualityAnalyzer _analyzer = PreviewQualityAnalyzer();
@@ -110,6 +118,8 @@ class CaptureController extends ChangeNotifier {
   CaptureRegion? _captureRegion;
   DateTime _lastAnalysisAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _cooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _nextPeriodicFocusAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _nextBlurFocusAt = DateTime.fromMillisecondsSinceEpoch(0);
   // Cancelled in start(), suspend() and dispose().
   // ignore: cancel_subscriptions
   StreamSubscription<RawPreviewFrame>? _frameSubscription;
@@ -330,6 +340,8 @@ class CaptureController extends ChangeNotifier {
     _quality = const CaptureQuality(<CaptureIssue>[CaptureIssue.frameNotReady]);
     _analyzer.reset();
     _lastAnalysisAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _nextPeriodicFocusAt = DateTime.now().add(autoRefocusInterval);
+    _nextBlurFocusAt = DateTime.fromMillisecondsSinceEpoch(0);
     _frameSubscription = _capture.previewFrames.listen(
       _onPreviewFrame,
       onError: (Object _) {},
@@ -396,6 +408,26 @@ class CaptureController extends ChangeNotifier {
       _quality = quality;
       changed = true;
     }
+    if (_stage == CaptureLifecycleStage.ready &&
+        _modelState == ModelLoadState.available &&
+        _controls != null) {
+      final blurred = quality.issues.contains(CaptureIssue.blurred);
+      // Only blur-trigger AF when the scene has enough contrast to focus on;
+      // a flat/dark preview would otherwise hunt the lens repeatedly.
+      final focusable = _analyzer.lastContrastRange >= 45;
+      final periodicDue = !now.isBefore(_nextPeriodicFocusAt);
+      final blurDue = blurred && focusable && !now.isBefore(_nextBlurFocusAt);
+      if (periodicDue || blurDue) {
+        if (periodicDue) {
+          _nextPeriodicFocusAt = now.add(autoRefocusInterval);
+        }
+        if (blurDue) {
+          _nextBlurFocusAt = now.add(autoRefocusBlurCooldown);
+        }
+        _log('autofocus requested (${blurDue ? 'blurred' : 'periodic'})');
+        unawaited(_refocusControls());
+      }
+    }
     if (!_autoCaptureEnabled ||
         !_captureAllowed ||
         _modelState != ModelLoadState.available ||
@@ -419,8 +451,21 @@ class CaptureController extends ChangeNotifier {
     if (controls == null) return;
     try {
       await controls.focusAt(normalizedX, normalizedY);
+      _nextPeriodicFocusAt = DateTime.now().add(autoRefocusInterval);
+      _nextBlurFocusAt = DateTime.now().add(autoRefocusBlurCooldown);
     } on Object {}
   }
+
+  Future<void> _refocusControls() async {
+    final controls = _controls;
+    if (controls == null) return;
+    try {
+      await controls.refocus();
+    } on Object {}
+  }
+
+  /// Public hook for an explicit auto-focus re-arm.
+  Future<void> refocus() => _refocusControls();
 
   Future<void> setZoom(double zoom) async {
     final controls = _controls;
@@ -433,7 +478,9 @@ class CaptureController extends ChangeNotifier {
       await controls.setZoom(clamped);
       if (_disposed) return;
       _zoom = clamped;
+      _nextPeriodicFocusAt = DateTime.now().add(autoRefocusInterval);
       notifyListeners();
+      unawaited(_refocusControls());
     } on Object {}
   }
 
@@ -650,6 +697,8 @@ class CaptureController extends ChangeNotifier {
         _frameCounter = 0;
         _analyzer.reset();
         _cooldownUntil = DateTime.now().add(autoCooldown);
+        _nextPeriodicFocusAt = DateTime.now().add(autoRefocusInterval);
+        _nextBlurFocusAt = DateTime.now().add(autoRefocusBlurCooldown);
         notifyListeners();
         _log(
           'shot $attempt finished in ${total.elapsedMilliseconds}ms '
