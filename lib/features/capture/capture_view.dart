@@ -563,12 +563,16 @@ class _RoundIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.active = false,
+    this.size = 42,
+    this.iconSize = 22,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
   final bool active;
+  final double size;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -579,12 +583,12 @@ class _RoundIconButton extends StatelessWidget {
         message: tooltip,
         child: InkResponse(
           onTap: onTap,
-          radius: 24,
+          radius: size * 0.57,
           child: AnimatedContainer(
             duration: motionDuration(context, AppMotion.fast),
             curve: AppMotion.standard,
-            width: 42,
-            height: 42,
+            width: size,
+            height: size,
             margin: const EdgeInsets.symmetric(horizontal: 2),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
@@ -594,7 +598,7 @@ class _RoundIconButton extends StatelessWidget {
             ),
             child: Icon(
               icon,
-              size: 22,
+              size: iconSize,
               color: onTap == null ? Colors.white38 : Colors.white,
             ),
           ),
@@ -983,11 +987,17 @@ class _SideControl extends StatelessWidget {
           tooltip: tooltip,
           active: active,
           onTap: onTap,
+          size: 58,
+          iconSize: 29,
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: 4),
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 11),
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ],
     );
