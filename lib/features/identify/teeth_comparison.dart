@@ -498,7 +498,7 @@ class _TeethComparisonPainter extends CustomPainter {
 
     // Stylised blade body with inward depth, shared by every curve.
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.085;
+    final depthAmplitude = plotHeight * 0.095;
     final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
 
     double xAt(int column) =>
@@ -598,8 +598,9 @@ class _TeethComparisonPainter extends CustomPainter {
     final queryPaint = Paint()
       ..color = _queryColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
+      ..strokeWidth = 1.6
       ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 10.0
       ..strokeCap = StrokeCap.butt;
     canvas.drawPath(edgePath((sample) => sample.queryTop, yTop), queryPaint);
     canvas.drawPath(
@@ -610,8 +611,9 @@ class _TeethComparisonPainter extends CustomPainter {
     final referencePaint = Paint()
       ..color = _referenceColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
+      ..strokeWidth = 1.6
       ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 10.0
       ..strokeCap = StrokeCap.butt;
     _drawDashed(
       canvas,
@@ -737,7 +739,7 @@ class _TeethProfilePainter extends CustomPainter {
     final top = padding.top;
     final midY = top + plotHeight / 2.0;
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.085;
+    final depthAmplitude = plotHeight * 0.095;
     final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
@@ -783,8 +785,9 @@ class _TeethProfilePainter extends CustomPainter {
     final linePaint = Paint()
       ..color = _queryColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.4
+      ..strokeWidth = 1.8
       ..strokeJoin = StrokeJoin.miter
+      ..strokeMiterLimit = 10.0
       ..strokeCap = StrokeCap.butt;
     canvas.drawPath(
       buildPath(samples, (sample) => sample.queryTop, yTop),
