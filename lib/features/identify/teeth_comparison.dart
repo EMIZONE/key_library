@@ -357,9 +357,10 @@ class _TeethComparisonPainter extends CustomPainter {
       alignment: alignment,
       alignScanToReference: alignScanToReference,
     );
-    final samples = flattenTeethOverlayBaseline(
-      smoothTeethOverlaySamples(rawSamples),
-    );
+    // Draw the sharp edge crossings directly (no display smoothing): the
+    // tooth notches keep their crisp ~45 degree corners like the silhouette
+    // lines in the detection overlay.
+    final samples = flattenTeethOverlayBaseline(rawSamples);
     final displayColumns = samples.length;
     if (displayColumns < 2) return;
     final magnitudes = <double>[];
@@ -484,8 +485,8 @@ class _TeethComparisonPainter extends CustomPainter {
       ..color = _queryColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeCap = StrokeCap.butt;
     canvas.drawPath(edgePath((sample) => sample.queryTop, yTop), queryPaint);
     canvas.drawPath(
       edgePath((sample) => sample.queryBottom, yBottom),
@@ -496,8 +497,8 @@ class _TeethComparisonPainter extends CustomPainter {
       ..color = _referenceColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeCap = StrokeCap.butt;
     _drawDashed(
       canvas,
       edgePath((sample) => sample.referenceTop, yTop),
@@ -598,10 +599,11 @@ class _TeethProfilePainter extends CustomPainter {
       alignment: TeethAlignment.identity,
       alignScanToReference: true,
     );
-    final samples = flattenTeethOverlayBaseline(
-      smoothTeethOverlaySamples(rawSamples),
-    );
-    final flatRaw = flattenTeethOverlayBaseline(rawSamples);
+    // Draw the sharp edge crossings directly (no display smoothing): the
+    // tooth notches keep their crisp ~45 degree corners like the silhouette
+    // lines in the detection overlay.
+    final samples = flattenTeethOverlayBaseline(rawSamples);
+    final flatRaw = samples;
     final displayColumns = samples.length;
     if (displayColumns < 2) return;
     final magnitudes = <double>[];
@@ -688,8 +690,8 @@ class _TeethProfilePainter extends CustomPainter {
       ..color = _queryColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.4
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeCap = StrokeCap.butt;
     canvas.drawPath(
       buildPath(samples, (sample) => sample.queryTop, yTop),
       linePaint,
