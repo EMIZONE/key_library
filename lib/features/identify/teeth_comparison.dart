@@ -125,10 +125,157 @@ List<TeethOverlaySample?> smoothTeethOverlaySamples(
   return output;
 }
 
-/// Removes the slow quadratic drift (perspective/curvature residual) from
-/// each drawn edge curve. Display only: matching keeps using the raw
-/// descriptor, but the diagram then shows parallel blade edges with the tooth
-/// deviations instead of a wedge that seems to grow towards one end.
+const double _overlayEndFade = 0.14;
+
+double _smoothstep(double t) {
+  final c = t.clamp(0.0, 1.0);
+  return c * c * (3 - 2 * c);
+}
+
+List<double> _solveLinearSystem(List<List<double>> matrix, int size) {
+  final m = <List<double>>[for (final row in matrix) List<double>.from(row)];
+  for (var col = 0; col < size; col++) {
+    var pivot = col;
+    for (var r = col + 1; r < size; r++) {
+      if (m[r][col].abs() > m[pivot][col].abs()) pivot = r;
+    }
+    if (m[pivot][col].abs() < 1e-12) {
+      return List<double>.filled(size, 0.0);
+    }
+    final tmp = m[col];
+    m[col] = m[pivot];
+    m[pivot] = tmp;
+    final d = m[col][col];
+    for (var c = col; c <= size; c++) {
+      m[col][c] /= d;
+    }
+    for (var r = 0; r < size; r++) {
+      if (r == col) continue;
+      final f = m[r][col];
+      for (var c = col; c <= size; c++) {
+        m[r][c] -= f * m[col][c];
+      }
+    }
+  }
+  return <double>[for (var i = 0; i < size; i++) m[i][size]];
+}
+
+double _lineResidualRms(
+  List<double?> values,
+  List<int> indices,
+  double Function(int) xs,
+) {
+  final m = <List<double>>[
+    <double>[0, 0, 0],
+    <double>[0, 0, 0],
+  ];
+  for (final i in indices) {
+    final y = values[i];
+    if (y == null) continue;
+    final x = xs(i);
+    m[0][0] += 1;
+    m[0][1] += x;
+    m[0][2] += y;
+    m[1][0] += x;
+    m[1][1] += x * x;
+    m[1][2] += x * y;
+  }
+  final c = _solveLinearSystem(m, 2);
+  var sum = 0.0;
+  var n = 0;
+  for (final i in indices) {
+    final y = values[i];
+    if (y == null) continue;
+    final r = y - (c[0] + c[1] * xs(i));
+    sum += r * r;
+    n++;
+  }
+  return n == 0 ? 0 : math.sqrt(sum / n);
+}
+
+List<double> _robustQuadraticFit(
+  List<double?> values,
+  List<int> indices,
+  double Function(int) xs,
+) {
+  final points = <int>[
+    for (final i in indices)
+      if (values[i] != null) i,
+  ];
+  if (points.length < 6) return const <double>[0, 0, 0];
+  var weights = List<double>.filled(points.length, 1.0);
+  List<double> solve() {
+    final m = List<List<double>>.generate(
+      3,
+      (_) => List<double>.filled(4, 0.0),
+    );
+    for (var k = 0; k < points.length; k++) {
+      final i = points[k];
+      final w = weights[k];
+      final x = xs(i);
+      final y = values[i]!;
+      final row = <double>[1.0, x, x * x];
+      for (var a = 0; a < 3; a++) {
+        for (var b = 0; b < 3; b++) {
+          m[a][b] += w * row[a] * row[b];
+        }
+        m[a][3] += w * row[a] * y;
+      }
+    }
+    return _solveLinearSystem(m, 3);
+  }
+
+  var coef = solve();
+  for (var iteration = 0; iteration < 3; iteration++) {
+    final residuals = <double>[];
+    for (final i in points) {
+      final x = xs(i);
+      residuals.add(values[i]! - (coef[0] + coef[1] * x + coef[2] * x * x));
+    }
+    final sortedAbs = residuals.map((r) => r.abs()).toList()..sort();
+    final median = sortedAbs[sortedAbs.length ~/ 2];
+    final sigma = 1.4826 * median;
+    if (sigma < 1e-6) break;
+    final delta = 1.5 * sigma;
+    weights = <double>[
+      for (final r in residuals) r.abs() <= delta ? 1.0 : delta / r.abs(),
+    ];
+    coef = solve();
+  }
+  return coef;
+}
+
+void _flattenSpinePair(
+  List<double?> a,
+  List<double?> b,
+  List<int> valid,
+  List<int> fitIndices,
+  double Function(int) xs,
+  double Function(int) endWeight,
+) {
+  final rmsA = _lineResidualRms(a, fitIndices, xs);
+  final rmsB = _lineResidualRms(b, fitIndices, xs);
+  final hi = math.max(rmsA, rmsB);
+  final lo = math.min(rmsA, rmsB);
+  if (hi < 0.004) return;
+  if (hi - lo < 0.003) return;
+  if (lo > 1e-6 && hi < lo * 1.8) return;
+  final spine = rmsA <= rmsB ? a : b;
+  final coef = _robustQuadraticFit(spine, fitIndices, xs);
+  if (coef.every((c) => c.abs() < 1e-12)) return;
+  for (final i in valid) {
+    final cur = spine[i];
+    if (cur == null) continue;
+    final x = xs(i);
+    spine[i] = cur - endWeight(i) * (coef[0] + coef[1] * x + coef[2] * x * x);
+  }
+}
+
+/// Straightens only the flat spine edge of each drawn profile (degree-2
+/// robust baseline fitted on the body, faded out towards tip and shoulder).
+/// The toothed edge is left untouched, so its steps and ~45 degree walls stay
+/// as crisp as the silhouette lines in the detection overlay. Display only:
+/// matching keeps using the raw descriptor.
 List<TeethOverlaySample?> flattenTeethOverlayBaseline(
   List<TeethOverlaySample?> samples,
 ) {
@@ -137,136 +284,102 @@ List<TeethOverlaySample?> flattenTeethOverlayBaseline(
       if (samples[i] != null) i,
   ];
   if (valid.length < 12) return samples;
-  // Fit the slow baseline only on the blade body (excluding the tip and the
-  // shoulder ends), then extrapolate it so those real end shapes stay
-  // visible instead of being absorbed into the baseline.
   final first = valid.first;
   final last = valid.last;
   final span = last - first;
-  final fitStart = first + (span * 0.14).round();
-  final fitEnd = last - (span * 0.14).round();
+  double xs(int i) => span <= 0 ? 0 : ((i - first) / span) * 2 - 1;
+  final fitStart = first + (span * _overlayEndFade).round();
+  final fitEnd = last - (span * _overlayEndFade).round();
   final fitIndices = valid
       .where((i) => i >= fitStart && i <= fitEnd)
       .toList(growable: false);
   final fitValid = fitIndices.length >= 12 ? fitIndices : valid;
-  const degree = 4;
-  const terms = degree + 1;
-  final half = (samples.length - 1) / 2.0;
-  double xs(int i) => half == 0 ? 0 : (i - half) / half;
-  List<double> fitPolynomial(double Function(int) valueAt) {
-    final m = List<List<double>>.generate(
-      terms,
-      (_) => List<double>.filled(terms + 1, 0.0),
-    );
-    final powers = List<double>.filled(2 * degree + 1, 0.0);
-    for (final i in fitValid) {
-      final x = xs(i);
-      final y = valueAt(i);
-      var xp = 1.0;
-      for (var p = 0; p <= 2 * degree; p++) {
-        powers[p] = xp;
-        xp *= x;
-      }
-      xp = 1.0;
-      for (var a = 0; a < terms; a++) {
-        for (var b = 0; b < terms; b++) {
-          m[a][b] += powers[a + b];
-        }
-        m[a][terms] += xp * y;
-        xp *= x;
-      }
-    }
-    // Gaussian elimination with partial pivoting on the augmented system.
-    for (var col = 0; col < terms; col++) {
-      var pivot = col;
-      for (var r = col + 1; r < terms; r++) {
-        if (m[r][col].abs() > m[pivot][col].abs()) pivot = r;
-      }
-      if (m[pivot][col].abs() < 1e-12) {
-        return List<double>.filled(terms, 0.0);
-      }
-      final tmp = m[col];
-      m[col] = m[pivot];
-      m[pivot] = tmp;
-      final d = m[col][col];
-      for (var c = col; c <= terms; c++) {
-        m[col][c] /= d;
-      }
-      for (var r = 0; r < terms; r++) {
-        if (r == col) continue;
-        final f = m[r][col];
-        for (var c = col; c <= terms; c++) {
-          m[r][c] -= f * m[col][c];
-        }
-      }
-    }
-    return <double>[for (var a = 0; a < terms; a++) m[a][terms]];
-  }
-
-  final queryTopVals = <int, double>{
-    for (final i in valid) i: samples[i]!.queryTop,
-  };
-  final queryBottomVals = <int, double>{
-    for (final i in valid) i: samples[i]!.queryBottom,
-  };
-  final referenceTopVals = <int, double>{
-    for (final i in valid) i: samples[i]!.referenceTop,
-  };
-  final referenceBottomVals = <int, double>{
-    for (final i in valid) i: samples[i]!.referenceBottom,
-  };
-  final qTopFit = fitPolynomial((i) => queryTopVals[i]!);
-  final qBottomFit = fitPolynomial((i) => queryBottomVals[i]!);
-  final rTopFit = fitPolynomial((i) => referenceTopVals[i]!);
-  final rBottomFit = fitPolynomial((i) => referenceBottomVals[i]!);
-  double evalFit(List<double> c, int i) {
-    final x = xs(i);
-    var result = 0.0;
-    var xp = 1.0;
-    for (final coef in c) {
-      result += coef * xp;
-      xp *= x;
-    }
-    return result;
-  }
-
-  // Fade the baseline correction out towards both ends (tip and shoulder) so
-  // their real silhouette (the converging tip in particular) is preserved.
   double endWeight(int i) {
     final f = span <= 0 ? 0.5 : (i - first) / span;
-    const fade = 0.14;
     if (f <= 0 || f >= 1) return 0;
-    if (f < fade) {
-      final t = f / fade;
-      return t * t * (3 - 2 * t);
-    }
-    if (f > 1 - fade) {
-      final t = (1 - f) / fade;
-      return t * t * (3 - 2 * t);
+    if (f < _overlayEndFade) return _smoothstep(f / _overlayEndFade);
+    if (f > 1 - _overlayEndFade) {
+      return _smoothstep((1 - f) / _overlayEndFade);
     }
     return 1.0;
   }
 
+  final qTop = <double?>[for (final s in samples) s?.queryTop];
+  final qBottom = <double?>[for (final s in samples) s?.queryBottom];
+  final rTop = <double?>[for (final s in samples) s?.referenceTop];
+  final rBottom = <double?>[for (final s in samples) s?.referenceBottom];
+  _flattenSpinePair(qTop, qBottom, valid, fitValid, xs, endWeight);
+  _flattenSpinePair(rTop, rBottom, valid, fitValid, xs, endWeight);
+
   final output = List<TeethOverlaySample?>.filled(samples.length, null);
   for (final i in valid) {
     final s = samples[i]!;
-    final w = endWeight(i);
     output[i] = TeethOverlaySample(
       column: s.column,
-      queryTop: s.queryTop - w * evalFit(qTopFit, i),
-      queryBottom: s.queryBottom - w * evalFit(qBottomFit, i),
-      referenceTop: s.referenceTop - w * evalFit(rTopFit, i),
-      referenceBottom: s.referenceBottom - w * evalFit(rBottomFit, i),
+      queryTop: qTop[i]!,
+      queryBottom: qBottom[i]!,
+      referenceTop: rTop[i]!,
+      referenceBottom: rBottom[i]!,
     );
   }
   return output;
+}
+
+/// Robust vertical reference taken from the central 10-90 % of the profile
+/// (tip and shoulder excluded), so end flares neither inflate nor shrink the
+/// drawn teeth.
+double teethOverlayDepthUnit(List<TeethOverlaySample?> samples) {
+  final valid = <int>[
+    for (var i = 0; i < samples.length; i++)
+      if (samples[i] != null) i,
+  ];
+  if (valid.isEmpty) return 1.0;
+  final first = valid.first;
+  final last = valid.last;
+  final span = last - first;
+  final magnitudes = <double>[];
+  void collect(bool interiorOnly) {
+    for (final i in valid) {
+      final f = span <= 0 ? 0.5 : (i - first) / span;
+      if (interiorOnly && (f < 0.10 || f > 0.90)) continue;
+      final s = samples[i]!;
+      magnitudes
+        ..add(s.queryTop.abs())
+        ..add(s.queryBottom.abs())
+        ..add(s.referenceTop.abs())
+        ..add(s.referenceBottom.abs());
+    }
+  }
+
+  collect(true);
+  if (magnitudes.length < 8) {
+    magnitudes.clear();
+    collect(false);
+  }
+  if (magnitudes.isEmpty) return 1.0;
+  magnitudes.sort();
+  final percentile = magnitudes[((magnitudes.length - 1) * 0.95).floor()];
+  final fallback = magnitudes.last;
+  return percentile > 1e-12 ? percentile : (fallback > 1e-12 ? fallback : 1.0);
+}
+
+class _PreparedOverlay {
+  const _PreparedOverlay(this.samples, this.depthUnit);
+
+  final List<TeethOverlaySample?> samples;
+  final double depthUnit;
+}
+
+_PreparedOverlay _prepareOverlay(List<TeethOverlaySample?> rawSamples) {
+  final samples = flattenTeethOverlayBaseline(rawSamples);
+  return _PreparedOverlay(samples, teethOverlayDepthUnit(samples));
 }
 
 /// Overlays a scanned teeth profile with one aligned saved reference.
 ///
 /// Both edges of both keys use the same vertical scale. The diagram is
 /// intentionally taller than a scale drawing so tooth cuts are readable.
-class TeethComparisonChart extends StatelessWidget {
+class TeethComparisonChart extends StatefulWidget {
   const TeethComparisonChart({
     super.key,
     required this.query,
@@ -286,6 +399,46 @@ class TeethComparisonChart extends StatelessWidget {
   final bool alignScanToReference;
 
   @override
+  State<TeethComparisonChart> createState() => _TeethComparisonChartState();
+}
+
+class _TeethComparisonChartState extends State<TeethComparisonChart> {
+  late _PreparedOverlay _prepared;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant TeethComparisonChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldA = oldWidget.alignment;
+    final newA = widget.alignment;
+    final changed =
+        oldWidget.query != widget.query ||
+        oldWidget.reference != widget.reference ||
+        oldWidget.alignScanToReference != widget.alignScanToReference ||
+        oldA.shift != newA.shift ||
+        oldA.scale != newA.scale ||
+        oldA.flipped != newA.flipped ||
+        oldA.reversed != newA.reversed ||
+        oldA.aligned != newA.aligned;
+    if (changed) _prepare();
+  }
+
+  void _prepare() {
+    final rawSamples = buildTeethOverlaySamples(
+      query: widget.query,
+      reference: widget.reference,
+      alignment: widget.alignment,
+      alignScanToReference: widget.alignScanToReference,
+    );
+    _prepared = _prepareOverlay(rawSamples);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final s = AppStrings.of(context);
@@ -299,7 +452,7 @@ class TeethComparisonChart extends StatelessWidget {
       ),
       child: SizedBox(
         key: const ValueKey<String>('teeth-comparison-chart'),
-        height: height,
+        height: widget.height,
         width: double.infinity,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
@@ -309,11 +462,9 @@ class TeethComparisonChart extends StatelessWidget {
             ),
             child: CustomPaint(
               painter: _TeethComparisonPainter(
-                query: query,
-                reference: reference,
-                alignment: alignment,
+                samples: _prepared.samples,
+                depthUnit: _prepared.depthUnit,
                 guideColor: guideColor,
-                alignScanToReference: alignScanToReference,
               ),
             ),
           ),
@@ -325,67 +476,30 @@ class TeethComparisonChart extends StatelessWidget {
 
 class _TeethComparisonPainter extends CustomPainter {
   _TeethComparisonPainter({
-    required this.query,
-    required this.reference,
-    required this.alignment,
+    required this.samples,
+    required this.depthUnit,
     required this.guideColor,
-    required this.alignScanToReference,
   });
 
-  final TeethProfile query;
-  final TeethProfile reference;
-  final TeethAlignment alignment;
+  final List<TeethOverlaySample?> samples;
+  final double depthUnit;
   final Color guideColor;
-  final bool alignScanToReference;
 
   @override
   void paint(Canvas canvas, Size size) {
     const padding = EdgeInsets.fromLTRB(10, 12, 10, 12);
-    final columns = query.columns;
+    final displayColumns = samples.length;
     final plotWidth = size.width - padding.horizontal;
     final plotHeight = size.height - padding.vertical;
-    if (columns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
+    if (displayColumns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
     final left = padding.left;
     final top = padding.top;
     final midY = top + plotHeight / 2.0;
 
-    // Both curves come from the same aligned sample list. Smoothing is for
-    // display only; the matcher still scores the raw descriptor.
-    final rawSamples = buildTeethOverlaySamples(
-      query: query,
-      reference: reference,
-      alignment: alignment,
-      alignScanToReference: alignScanToReference,
-    );
-    // Draw the sharp edge crossings directly (no display smoothing): the
-    // tooth notches keep their crisp ~45 degree corners like the silhouette
-    // lines in the detection overlay.
-    final samples = flattenTeethOverlayBaseline(rawSamples);
-    final displayColumns = samples.length;
-    if (displayColumns < 2) return;
-    final magnitudes = <double>[];
-    for (final sample in samples) {
-      if (sample == null) continue;
-      magnitudes
-        ..add(sample.queryTop.abs())
-        ..add(sample.queryBottom.abs())
-        ..add(sample.referenceTop.abs())
-        ..add(sample.referenceBottom.abs());
-    }
-    double depthUnit = 1.0;
-    if (magnitudes.isNotEmpty) {
-      magnitudes.sort();
-      final percentile = magnitudes[((magnitudes.length - 1) * 0.95).floor()];
-      final fallback = magnitudes.last;
-      depthUnit = percentile > 1e-12
-          ? percentile
-          : (fallback > 1e-12 ? fallback : 1.0);
-    }
-    // A stylized blade body with inward depth. The scale is shared by every
-    // curve in this chart; physical blade thickness is not stored.
+    // Stylised blade body with inward depth, shared by every curve.
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.075;
-    final maxRepresented = depthUnit * 4.0;
+    final depthAmplitude = plotHeight * 0.085;
+    final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
 
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
@@ -526,21 +640,15 @@ class _TeethComparisonPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TeethComparisonPainter oldDelegate) {
-    return oldDelegate.query != query ||
-        oldDelegate.reference != reference ||
-        oldDelegate.guideColor != guideColor ||
-        oldDelegate.alignScanToReference != alignScanToReference ||
-        oldDelegate.alignment.shift != alignment.shift ||
-        oldDelegate.alignment.scale != alignment.scale ||
-        oldDelegate.alignment.flipped != alignment.flipped ||
-        oldDelegate.alignment.reversed != alignment.reversed ||
-        oldDelegate.alignment.aligned != alignment.aligned;
+    return !identical(oldDelegate.samples, samples) ||
+        oldDelegate.depthUnit != depthUnit ||
+        oldDelegate.guideColor != guideColor;
   }
 }
 
 /// Single-profile chart used by the reference photo library to show the exact
 /// geometry produced for one saved reference descriptor.
-class TeethProfileChart extends StatelessWidget {
+class TeethProfileChart extends StatefulWidget {
   const TeethProfileChart({
     super.key,
     required this.profile,
@@ -551,11 +659,40 @@ class TeethProfileChart extends StatelessWidget {
   final double height;
 
   @override
+  State<TeethProfileChart> createState() => _TeethProfileChartState();
+}
+
+class _TeethProfileChartState extends State<TeethProfileChart> {
+  late _PreparedOverlay _prepared;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(covariant TeethProfileChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profile != widget.profile) _prepare();
+  }
+
+  void _prepare() {
+    final rawSamples = buildTeethOverlaySamples(
+      query: widget.profile,
+      reference: widget.profile,
+      alignment: TeethAlignment.identity,
+      alignScanToReference: true,
+    );
+    _prepared = _prepareOverlay(rawSamples);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SizedBox(
       key: const ValueKey<String>('single-teeth-profile-chart'),
-      height: height,
+      height: widget.height,
       width: double.infinity,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
@@ -565,7 +702,8 @@ class TeethProfileChart extends StatelessWidget {
           ),
           child: CustomPaint(
             painter: _TeethProfilePainter(
-              profile: profile,
+              samples: _prepared.samples,
+              depthUnit: _prepared.depthUnit,
               guideColor: theme.colorScheme.onSurfaceVariant.withValues(
                 alpha: 0.22,
               ),
@@ -578,50 +716,29 @@ class TeethProfileChart extends StatelessWidget {
 }
 
 class _TeethProfilePainter extends CustomPainter {
-  _TeethProfilePainter({required this.profile, required this.guideColor});
+  _TeethProfilePainter({
+    required this.samples,
+    required this.depthUnit,
+    required this.guideColor,
+  });
 
-  final TeethProfile profile;
+  final List<TeethOverlaySample?> samples;
+  final double depthUnit;
   final Color guideColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     const padding = EdgeInsets.fromLTRB(10, 12, 10, 12);
-    final columns = profile.columns;
+    final displayColumns = samples.length;
     final plotWidth = size.width - padding.horizontal;
     final plotHeight = size.height - padding.vertical;
-    if (columns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
+    if (displayColumns < 2 || plotWidth <= 0 || plotHeight <= 0) return;
     final left = padding.left;
     final top = padding.top;
     final midY = top + plotHeight / 2.0;
-    final rawSamples = buildTeethOverlaySamples(
-      query: profile,
-      reference: profile,
-      alignment: TeethAlignment.identity,
-      alignScanToReference: true,
-    );
-    // Draw the sharp edge crossings directly (no display smoothing): the
-    // tooth notches keep their crisp ~45 degree corners like the silhouette
-    // lines in the detection overlay.
-    final samples = flattenTeethOverlayBaseline(rawSamples);
-    final flatRaw = samples;
-    final displayColumns = samples.length;
-    if (displayColumns < 2) return;
-    final magnitudes = <double>[];
-    for (final sample in samples) {
-      if (sample == null) continue;
-      magnitudes
-        ..add(sample.queryTop.abs())
-        ..add(sample.queryBottom.abs());
-    }
-    double depthUnit = 1.0;
-    if (magnitudes.isNotEmpty) {
-      magnitudes.sort();
-      final percentile = magnitudes[((magnitudes.length - 1) * 0.95).floor()];
-      depthUnit = percentile > 1e-12 ? percentile : 1.0;
-    }
     final bodyHalf = plotHeight * 0.22;
-    final depthAmplitude = plotHeight * 0.075;
-    final maxRepresented = depthUnit * 4.0;
+    final depthAmplitude = plotHeight * 0.085;
+    final maxRepresented = depthUnit * (bodyHalf / depthAmplitude);
     double xAt(int column) =>
         left + (column / (displayColumns - 1)) * plotWidth;
     double clampDepth(double depth) =>
@@ -663,29 +780,6 @@ class _TeethProfilePainter extends CustomPainter {
       return path;
     }
 
-    final rawPaint = Paint()
-      ..color = _queryColor.withValues(alpha: 0.22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..strokeJoin = StrokeJoin.round;
-    final rawTopPath = Path();
-    final rawBottomPath = Path();
-    final rawProfile = flatRaw;
-    for (var i = 0; i < rawProfile.length; i++) {
-      final sample = rawProfile[i];
-      if (sample == null) continue;
-      final x = xAt(i);
-      if (i == 0) {
-        rawTopPath.moveTo(x, yTop(sample.queryTop));
-        rawBottomPath.moveTo(x, yBottom(sample.queryBottom));
-      } else {
-        rawTopPath.lineTo(x, yTop(sample.queryTop));
-        rawBottomPath.lineTo(x, yBottom(sample.queryBottom));
-      }
-    }
-    canvas.drawPath(rawTopPath, rawPaint);
-    canvas.drawPath(rawBottomPath, rawPaint);
-
     final linePaint = Paint()
       ..color = _queryColor
       ..style = PaintingStyle.stroke
@@ -704,7 +798,8 @@ class _TeethProfilePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TeethProfilePainter oldDelegate) {
-    return oldDelegate.profile != profile ||
+    return !identical(oldDelegate.samples, samples) ||
+        oldDelegate.depthUnit != depthUnit ||
         oldDelegate.guideColor != guideColor;
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_key_identifier/domain/models/teeth_profile.dart';
 import 'package:offline_key_identifier/features/identify/teeth_comparison.dart';
@@ -169,5 +170,66 @@ void main() {
     // ...while the tooth deviation keeps its depth relative to the baseline.
     final tooth = flat[70]!.queryTop - flat[50]!.queryTop;
     expect(tooth, greaterThan(0.03));
+  });
+
+  test('straightens only the flat spine and leaves tooth edges untouched', () {
+    final samples = <TeethOverlaySample?>[
+      for (var i = 0; i < 240; i++)
+        TeethOverlaySample(
+          column: i,
+          // Spine bowed by a slow quadratic drift.
+          queryTop: 0.02 * math.pow((i - 120) / 120, 2).toDouble(),
+          // Toothed edge with sharp rectangular cuts.
+          queryBottom: (i >= 70 && i < 92) || (i >= 140 && i < 156)
+              ? -0.07
+              : 0.0,
+          referenceTop: 0.0,
+          referenceBottom: 0.0,
+        ),
+    ];
+    final flat = flattenTeethOverlayBaseline(samples);
+    // Interior spine becomes straight...
+    expect(flat[120]!.queryTop.abs(), lessThan(0.002));
+    expect(flat[80]!.queryTop.abs(), lessThan(0.002));
+    // ...ends keep their real shape (fade out).
+    expect(flat[0]!.queryTop, closeTo(samples[0]!.queryTop, 1e-6));
+    // The toothed edge is untouched, including the sharp step height.
+    for (var i = 0; i < samples.length; i++) {
+      expect(flat[i]!.queryBottom, closeTo(samples[i]!.queryBottom, 1e-12));
+    }
+  });
+
+  test('does not flatten when both edges carry teeth', () {
+    final samples = <TeethOverlaySample?>[
+      for (var i = 0; i < 240; i++)
+        TeethOverlaySample(
+          column: i,
+          queryTop: (i >= 60 && i < 85) ? -0.06 : 0.0,
+          queryBottom: (i >= 150 && i < 178) ? 0.06 : 0.0,
+          referenceTop: 0.0,
+          referenceBottom: 0.0,
+        ),
+    ];
+    final flat = flattenTeethOverlayBaseline(samples);
+    for (var i = 0; i < samples.length; i++) {
+      expect(flat[i]!.queryTop, closeTo(samples[i]!.queryTop, 1e-12));
+      expect(flat[i]!.queryBottom, closeTo(samples[i]!.queryBottom, 1e-12));
+    }
+  });
+
+  test('depth unit is taken from the central band, ignoring end flares', () {
+    final samples = <TeethOverlaySample?>[
+      for (var i = 0; i < 240; i++)
+        TeethOverlaySample(
+          column: i,
+          queryTop: 0.0,
+          queryBottom: i < 12 || i > 227 ? 0.4 : ((i % 30) < 6 ? 0.05 : 0.0),
+          referenceTop: 0.0,
+          referenceBottom: 0.0,
+        ),
+    ];
+    final unit = teethOverlayDepthUnit(samples);
+    expect(unit, greaterThan(0.02));
+    expect(unit, lessThan(0.1));
   });
 }
